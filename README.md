@@ -22,6 +22,12 @@ cd Coddy
 ./scripts/run.sh        # собрать build/Coddy.app и запустить
 ```
 
+Установить, чтобы запускать как обычное приложение (Spotlight → «Coddy»):
+
+```sh
+./scripts/install.sh    # собрать и положить в /Applications
+```
+
 Только проверить, что компилируется: `swift build`.
 Остановить: правый клик по чёлке → «Выйти», или `pkill -x Coddy`.
 
