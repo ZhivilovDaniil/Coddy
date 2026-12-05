@@ -1,0 +1,12 @@
+.DS_Store
+# Xcode
+build/
+DerivedData/
+*.xcuserstate
+xcuserdata/
+# Swift Package Manager
+.build/
+.swiftpm/
+# Node
+node_modules/
+.env
