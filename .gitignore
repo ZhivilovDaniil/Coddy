@@ -1,12 +1,18 @@
 .DS_Store
-# Xcode
-build/
-DerivedData/
-*.xcuserstate
-xcuserdata/
-# Swift Package Manager
+*.log
+
+# Сборка Swift / SPM / Xcode
 .build/
 .swiftpm/
-# Node
-node_modules/
+build/
+DerivedData/
+xcuserdata/
+*.xcuserstate
+
+# Секреты и локальные данные
 .env
+.env.*
+!.env.example
+
+# Локальные настройки Claude
+.claude/settings.local.json
