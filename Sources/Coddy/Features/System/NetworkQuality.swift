@@ -6,9 +6,10 @@ import SwiftUI
 
 /// Качество подключения: сигнал Wi-Fi, скорость связи с роутером и отклик роутера.
 ///
-/// Работает только пока открыт мониторинг. Отклик роутера — маленький пинг внутри домашней сети
-/// раз в 2 секунды (наружу ничего не уходит). Данные Wi-Fi от macOS стоят ~6 мс, поэтому — раз в 4 секунды
-/// и не в главном потоке.
+/// Работает только пока открыт мониторинг, своего таймера нет — такт задаёт `SystemMonitor`.
+/// - Сигнал Wi-Fi приходит **событием** от macOS (`linkQualityDidChange`) — опроса нет.
+///   Полный снимок (шум, диапазон, канал) — только при открытии и при смене сети/роутера.
+/// - Отклик роутера — маленький пинг внутри домашней сети раз в 3 секунды (наружу ничего не уходит).
 @MainActor
 @Observable
 final class NetworkQuality {
@@ -27,65 +28,85 @@ final class NetworkQuality {
     /// Первые данные ещё не пришли.
     private(set) var measuring = true
 
-    private var timer: Timer?
-    private var tick = 0
+    private var running = false
+    private var pingSeq: UInt16 = 0
     private var gateway: UInt32?
     private let queue = DispatchQueue(label: "coddy.network-quality", qos: .utility)
+    private let events = WiFiEvents()
 
     func start() {
-        guard timer == nil else { return }
-        tick = 0
+        guard !running else { return }
+        running = true
         measuring = true
-        refresh(includeWiFi: true)
-        let timer = Timer(timeInterval: 2, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.refresh(includeWiFi: false) }
-        }
-        timer.tolerance = 0.3
-        RunLoop.main.add(timer, forMode: .common)
-        self.timer = timer
+        events.onLinkQuality = { [weak self] rssi, txRate in self?.linkQualityChanged(rssi: rssi, txRate: txRate) }
+        events.onLinkChanged = { [weak self] in self?.probe(withWiFiSnapshot: true) }
+        events.start()
+        probe(withWiFiSnapshot: true)
     }
 
     func stop() {
-        timer?.invalidate()
-        timer = nil
+        guard running else { return }
+        running = false
+        events.stop()
     }
 
-    private func refresh(includeWiFi: Bool) {
-        tick += 1
-        let withWiFi = includeWiFi || tick % 2 == 0
-        let seq = UInt16(truncatingIfNeeded: tick)
+    /// Такт от `SystemMonitor` (раз в секунду): пинг роутера — каждый третий.
+    func tick(_ n: Int) {
+        guard running, n % 3 == 0 else { return }
+        probe(withWiFiSnapshot: false)
+    }
+
+    /// Сигнал изменился — macOS сама прислала новые значения.
+    private func linkQualityChanged(rssi: Int, txRate: Double) {
+        guard running else { return }
+        if rssi == 0 {
+            probe(withWiFiSnapshot: true)  // отключились от Wi-Fi — перепроверить всё
+            return
+        }
+        if let old = wifi {
+            let new = NetProbe.WiFi(rssi: rssi, noise: old.noise, txRate: txRate, band: old.band, channel: old.channel)
+            if new != old { wifi = new }
+        } else {
+            probe(withWiFiSnapshot: true)
+        }
+    }
+
+    /// Шлюз и пинг роутера (+ при необходимости полный снимок Wi-Fi) — в фоне.
+    private func probe(withWiFiSnapshot: Bool) {
+        pingSeq &+= 1
+        let seq = pingSeq
         queue.async { [weak self] in
-            // Шлюз (роутер) ищем каждый раз заново: сеть могла смениться. Это дешёвый системный вызов.
+            // Шлюз ищем каждый раз заново: сеть могла смениться. Это дешёвый системный вызов.
             let gateway = NetProbe.defaultGateway()
             let ping = gateway.flatMap { NetProbe.ping($0, seq: seq) }
-            let wifi = withWiFi ? NetProbe.wifi() : nil
+            let wifi = withWiFiSnapshot ? NetProbe.wifi() : nil
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
-                    self?.apply(gateway: gateway, ping: ping, wifi: wifi, wifiChecked: withWiFi)
+                    self?.apply(gateway: gateway, ping: ping, wifi: wifi, wifiChecked: withWiFiSnapshot)
                 }
             }
         }
     }
 
     private func apply(gateway: UInt32?, ping: Double?, wifi: NetProbe.WiFi?, wifiChecked: Bool) {
-        guard timer != nil else { return }
-        if wifiChecked { self.wifi = wifi }
+        guard running else { return }
+        if wifiChecked, self.wifi != wifi { self.wifi = wifi }
         if gateway != self.gateway { lost = 0 }
         self.gateway = gateway
+        let newKind: Kind = gateway == nil ? .offline : (self.wifi != nil ? .wifi : .ethernet)
+        if kind != newKind { kind = newKind }
         if gateway == nil {
-            kind = .offline
-            routerPing = nil
+            if routerPing != nil { routerPing = nil }
+        } else if let ping {
+            // Храним с точностью до 1 мс — как показываем; иначе лишние перерисовки.
+            let rounded = max(1, ping.rounded())
+            if routerPing != rounded { routerPing = rounded }
+            if lost != 0 { lost = 0 }
         } else {
-            kind = self.wifi != nil ? .wifi : .ethernet
-            if let ping {
-                routerPing = ping
-                lost = 0
-            } else {
-                lost += 1
-                if lost >= 2 { routerPing = nil }
-            }
+            lost += 1
+            if lost >= 2, routerPing != nil { routerPing = nil }
         }
-        measuring = false
+        if measuring { measuring = false }
     }
 
     // MARK: Оценка
@@ -176,6 +197,43 @@ final class NetworkQuality {
         lines.append("Отклик роутера: " + (routerPing.map { String(format: "%.0f мс", $0) } ?? "нет ответа"))
         lines.append("Сигнал: от −55 отлично, до −67 хорошо, до −75 слабо, ниже — плохо")
         return lines.joined(separator: "\n")
+    }
+}
+
+/// Подписка на события Wi-Fi от macOS. Колбэки приходят в фоновом потоке — переносим в главный.
+final class WiFiEvents: NSObject, CWEventDelegate, @unchecked Sendable {
+    @MainActor var onLinkQuality: ((Int, Double) -> Void)?
+    @MainActor var onLinkChanged: (() -> Void)?
+    private let client = CWWiFiClient.shared()
+
+    @MainActor func start() {
+        client.delegate = self
+        try? client.startMonitoringEvent(with: .linkQualityDidChange)
+        try? client.startMonitoringEvent(with: .linkDidChange)
+        try? client.startMonitoringEvent(with: .bssidDidChange)
+    }
+
+    @MainActor func stop() {
+        try? client.stopMonitoringAllEvents()
+        client.delegate = nil
+    }
+
+    func linkQualityDidChangeForWiFiInterface(withName interfaceName: String, rssi: Int, transmitRate: Double) {
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated { self?.onLinkQuality?(rssi, transmitRate) }
+        }
+    }
+
+    func linkDidChangeForWiFiInterface(withName interfaceName: String) {
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated { self?.onLinkChanged?() }
+        }
+    }
+
+    func bssidDidChangeForWiFiInterface(withName interfaceName: String) {
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated { self?.onLinkChanged?() }
+        }
     }
 }
 

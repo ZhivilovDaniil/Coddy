@@ -6,27 +6,36 @@ import Observation
 /// Мониторинг для разработчика: процессор и кто его ест, давление памяти, сеть, диск.
 ///
 /// Считает **только пока открыт экран мониторинга**, в остальное время полностью спит.
-/// Процессор/память/сеть — раз в секунду (готовые системные счётчики, почти бесплатно),
-/// «кто ест процессор» — раз в 2 секунды (обход процессов, ~1–2 мс), диск — раз в 10 секунд.
+/// Один общий такт раз в секунду: процессор/память/сеть — каждый такт (готовые системные счётчики,
+/// почти бесплатно), «кто ест процессор» — каждый 3-й (обход процессов, ~1–2 мс), пинг роутера —
+/// каждый 3-й, диск — каждый 10-й. Процессор и сеть сглажены, чтобы цифры не прыгали.
 @MainActor
 @Observable
 final class SystemMonitor {
     enum Pressure { case normal, warning, critical }
 
-    /// Загрузка процессора, 0–100 (nil — ещё считаем).
-    private(set) var cpu: Double?
-    /// Процесс, который больше всех ест процессор, и его доля (как в Мониторинге системы: % одного ядра).
-    private(set) var topProcess: (name: String, percent: Double)?
+    // То, что видно на экране. Меняется, только когда меняется видимое значение, —
+    // иначе SwiftUI перерисовывал бы плитки каждую секунду впустую (это и была основная нагрузка).
+
+    /// Загрузка процессора, % (nil — ещё считаем).
+    private(set) var cpuPercent: Int?
+    /// Кто больше всех ест процессор: «Visual Studio Code 19%».
+    private(set) var topProcessText: String?
     /// Давление памяти.
     private(set) var pressure: Pressure = .normal
-    /// Занято памяти, байт.
-    private(set) var memoryUsed: UInt64 = 0
-    /// Скорость сети, байт/с.
-    private(set) var download: Double?
-    private(set) var upload: Double?
-    /// Диск: свободно / всего, байт.
-    private(set) var diskFree: Int64 = 0
-    private(set) var diskTotal: Int64 = 0
+    /// «12 из 16 ГБ».
+    private(set) var memoryText = "—"
+    /// Скорость сети: «226 Б/с».
+    private(set) var downloadText = "—"
+    private(set) var uploadText = "—"
+    /// Диск: «371 ГБ» и «494 ГБ».
+    private(set) var diskFreeText = "—"
+    private(set) var diskTotalText = "—"
+
+    // Сырые значения — без слежения SwiftUI.
+    @ObservationIgnored private var cpu: Double?
+    @ObservationIgnored private var download: Double?
+    @ObservationIgnored private var upload: Double?
 
     let memoryTotal = ProcessInfo.processInfo.physicalMemory
     /// Качество подключения (сигнал, роутер).
@@ -40,10 +49,25 @@ final class SystemMonitor {
     private var previousNet: (down: UInt64, up: UInt64, time: Double)?
     private var previousProcessTimes: [pid_t: UInt64] = [:]
     private var previousProcessTime: Double = 0
+    /// Последние 3 секунды: показываем честное среднее за окно, как Мониторинг системы
+    /// (там окно 5 с). Короткие рывки программ не дёргают цифру, настоящая нагрузка видна за 1–3 с.
+    private var cpuWindow = SlidingWindow(size: 3)
+    private var downWindow = SlidingWindow(size: 3)
+    private var upWindow = SlidingWindow(size: 3)
 
     func start() {
         guard timer == nil else { return }
         tick = 0
+        cpuWindow.reset()
+        downWindow.reset()
+        upWindow.reset()
+        cpu = nil
+        download = nil
+        upload = nil
+        set(\.cpuPercent, nil)
+        set(\.topProcessText, nil)
+        set(\.downloadText, "—")
+        set(\.uploadText, "—")
         previousTicks = cpuTicks()
         previousNet = nil
         previousProcessTimes = [:]
@@ -80,9 +104,11 @@ final class SystemMonitor {
         sampleCPU()
         sampleMemory()
         sampleNetwork()
-        if tick % 2 == 0 { sampleProcesses() }
+        network.tick(tick)
+        if tick % 3 == 0 { sampleProcesses() }
         if tick % 10 == 0 { sampleDisk() }
     }
+
 
     // MARK: Процессор
 
@@ -103,7 +129,12 @@ final class SystemMonitor {
             total += user + system + idle + nice
         }
         previousTicks = ticks
-        if total > 0 { cpu = Double(busy) / Double(total) * 100 }
+        if total > 0 {
+            cpuWindow.add(Double(busy), over: Double(total))
+            let value = cpuWindow.rate * 100
+            cpu = value
+            set(\.cpuPercent, Int(value.rounded()))
+        }
     }
 
     private func cpuTicks() -> [UInt32] {
@@ -174,9 +205,9 @@ final class SystemMonitor {
 
         if bestPid > 0 {
             let seconds = Double(bestDelta) * Self.timebase / 1_000_000_000
-            topProcess = (Self.processName(bestPid), seconds / elapsed * 100)
+            set(\.topProcessText, "\(Self.processName(bestPid)) \(Int((seconds / elapsed * 100).rounded()))%")
         } else {
-            topProcess = nil
+            set(\.topProcessText, nil)
         }
     }
 
@@ -189,7 +220,8 @@ final class SystemMonitor {
             if let app = path.split(separator: "/").first(where: { $0.hasSuffix(".app") }) {
                 return String(app.dropLast(4))
             }
-            if let last = path.split(separator: "/").last { return String(last) }
+            // Имя файла, если это слово, а не номер версии (Claude Code лежит в …/versions/2.1.337).
+            if let last = path.split(separator: "/").last, last.contains(where: \.isLetter) { return String(last) }
         }
         var short = [CChar](repeating: 0, count: 256)
         guard proc_name(pid, &short, UInt32(short.count)) > 0 else { return "pid \(pid)" }
@@ -202,7 +234,7 @@ final class SystemMonitor {
         var level: Int32 = 1
         var size = MemoryLayout<Int32>.size
         if sysctlbyname("kern.memorystatus_vm_pressure_level", &level, &size, nil, 0) == 0 {
-            pressure = level >= 4 ? .critical : (level >= 2 ? .warning : .normal)
+            set(\.pressure, level >= 4 ? .critical : (level >= 2 ? .warning : .normal))
         }
 
         var stats = vm_statistics64()
@@ -216,7 +248,8 @@ final class SystemMonitor {
         // Как «Использовано памяти» в Мониторинге системы: приложения + системная + сжатая.
         let page = UInt64(getpagesize())
         let app = UInt64(stats.internal_page_count) - min(UInt64(stats.internal_page_count), UInt64(stats.purgeable_count))
-        memoryUsed = (app + UInt64(stats.wire_count) + UInt64(stats.compressor_page_count)) * page
+        let used = (app + UInt64(stats.wire_count) + UInt64(stats.compressor_page_count)) * page
+        set(\.memoryText, "\(Self.gb(used)) из \(Self.gb(memoryTotal)) ГБ")
     }
 
     // MARK: Сеть
@@ -226,8 +259,14 @@ final class SystemMonitor {
         let now = ProcessInfo.processInfo.systemUptime
         if let previous = previousNet, now > previous.time, down >= previous.down, up >= previous.up {
             let elapsed = now - previous.time
-            download = Double(down - previous.down) / elapsed
-            upload = Double(up - previous.up) / elapsed
+            downWindow.add(Double(down - previous.down), over: elapsed)
+            upWindow.add(Double(up - previous.up), over: elapsed)
+            let d = downWindow.rate
+            let u = upWindow.rate
+            download = d
+            upload = u
+            set(\.downloadText, Self.speed(d))
+            set(\.uploadText, Self.speed(u))
         }
         previousNet = (down, up, now)
     }
@@ -260,8 +299,33 @@ final class SystemMonitor {
     private func sampleDisk() {
         let keys: Set<URLResourceKey> = [.volumeAvailableCapacityForImportantUsageKey, .volumeTotalCapacityKey]
         guard let values = try? URL(fileURLWithPath: "/").resourceValues(forKeys: keys) else { return }
-        diskFree = values.volumeAvailableCapacityForImportantUsage ?? 0
-        diskTotal = Int64(values.volumeTotalCapacity ?? 0)
+        set(\.diskFreeText, Self.diskSize(values.volumeAvailableCapacityForImportantUsage ?? 0))
+        set(\.diskTotalText, Self.diskSize(Int64(values.volumeTotalCapacity ?? 0)))
+    }
+
+    /// Записать значение, только если оно изменилось (Observation сообщает SwiftUI о любой записи).
+    private func set<T: Equatable>(_ key: ReferenceWritableKeyPath<SystemMonitor, T>, _ value: T) {
+        if self[keyPath: key] != value { self[keyPath: key] = value }
+    }
+
+    // MARK: Форматирование
+
+    static func gb(_ bytes: UInt64) -> String {
+        let value = Double(bytes) / 1_073_741_824
+        return value >= 10 ? String(format: "%.0f", value) : String(format: "%.1f", value).replacingOccurrences(of: ".", with: ",")
+    }
+
+    static func speed(_ bytesPerSecond: Double) -> String {
+        let b = bytesPerSecond
+        if b >= 1_000_000 { return String(format: "%.1f МБ/с", b / 1_000_000).replacingOccurrences(of: ".", with: ",") }
+        if b >= 1_000 { return "\(Int(b / 1_000)) КБ/с" }
+        return "\(Int(b)) Б/с"
+    }
+
+    static func diskSize(_ bytes: Int64) -> String {
+        let gb = Double(bytes) / 1_000_000_000  // диски считаются в десятичных ГБ, как в Finder
+        if gb >= 1000 { return String(format: "%.1f ТБ", gb / 1000).replacingOccurrences(of: ".", with: ",") }
+        return "\(Int(gb.rounded())) ГБ"
     }
 
     /// C-строка из буфера (до первого нуля).
@@ -294,5 +358,34 @@ final class SystemMonitor {
         let v = ProcessInfo.processInfo.operatingSystemVersion
         parts.append("macOS \(v.majorVersion).\(v.minorVersion)" + (v.patchVersion > 0 ? ".\(v.patchVersion)" : ""))
         return parts.joined(separator: " · ")
+    }
+}
+
+/// Скользящее окно: сумма значений за последние N замеров, делённая на сумму их длительностей.
+/// Это точное среднее за окно (а не «среднее средних»).
+struct SlidingWindow {
+    let size: Int
+    private var amounts: [Double] = []
+    private var spans: [Double] = []
+
+    init(size: Int) { self.size = size }
+
+    mutating func add(_ amount: Double, over span: Double) {
+        amounts.append(amount)
+        spans.append(span)
+        if amounts.count > size {
+            amounts.removeFirst()
+            spans.removeFirst()
+        }
+    }
+
+    mutating func reset() {
+        amounts.removeAll()
+        spans.removeAll()
+    }
+
+    var rate: Double {
+        let span = spans.reduce(0, +)
+        return span > 0 ? amounts.reduce(0, +) / span : 0
     }
 }

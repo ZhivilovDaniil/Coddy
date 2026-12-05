@@ -1,6 +1,8 @@
 import SwiftUI
 
 /// Экран мониторинга в раскрытой панели: строка о Маке и четыре плитки.
+/// Каждая плитка — отдельный вид и читает только свои значения: обновилась сеть —
+/// перерисовалась только плитка Wi-Fi, а не весь экран.
 struct SystemView: View {
     let monitor: SystemMonitor
     var shown: Bool
@@ -13,79 +15,56 @@ struct SystemView: View {
                 .lineLimit(1)
                 .padding(.horizontal, 4)
             HStack(spacing: 8) {
-                WorkspaceCard(index: 0, shown: shown, padding: 11) { cpuTile }
-                WorkspaceCard(index: 1, shown: shown, padding: 11) { memoryTile }
-                WorkspaceCard(index: 2, shown: shown, padding: 11) { networkTile }
-                WorkspaceCard(index: 3, shown: shown, padding: 11) { diskTile }
+                WorkspaceCard(index: 0, shown: shown, padding: 11) { CPUTile(monitor: monitor) }
+                WorkspaceCard(index: 1, shown: shown, padding: 11) { MemoryTile(monitor: monitor) }
+                WorkspaceCard(index: 2, shown: shown, padding: 11) { NetworkTile(monitor: monitor) }
+                WorkspaceCard(index: 3, shown: shown, padding: 11) { DiskTile(monitor: monitor) }
             }
         }
         // Считаем только пока экран на виду.
         .onAppear { monitor.start() }
         .onDisappear { monitor.stop() }
     }
+}
 
-    private var cpuTile: some View {
+struct CPUTile: View {
+    let monitor: SystemMonitor
+
+    var body: some View {
         SystemTile(title: "Процессор") {
-            Text(monitor.cpu.map { "\(Int($0.rounded()))%" } ?? "—")
+            Text(monitor.cpuPercent.map { "\($0)%" } ?? "—")
                 .tileValue()
-            LoadBar(percent: monitor.cpu ?? 0)
+            LoadBar(percent: Double(monitor.cpuPercent ?? 0))
         } detail: {
-            if let top = monitor.topProcess {
-                Text("\(top.name) \(Int(top.percent.rounded()))%")
+            // Имя может обрезаться, процент — никогда.
+            let text = monitor.topProcessText ?? "считаем…"
+            if let space = text.lastIndex(of: " "), text.hasSuffix("%") {
+                HStack(spacing: 3) {
+                    Text(text[..<space])
+                    Text(text[text.index(after: space)...]).monospacedDigit().fixedSize()
+                }
             } else {
-                Text("считаем…")
+                Text(text)
             }
         }
     }
+}
 
-    private var memoryTile: some View {
+struct MemoryTile: View {
+    let monitor: SystemMonitor
+
+    var body: some View {
         SystemTile(title: "Память") {
             HStack(spacing: 5) {
-                Circle().fill(pressureColor).frame(width: 7, height: 7)
-                Text(pressureTitle).tileValue(size: 17)
+                Circle().fill(color).frame(width: 7, height: 7)
+                Text(title).tileValue(size: 17)
             }
         } detail: {
-            Text("\(Self.gb(monitor.memoryUsed)) из \(Self.gb(monitor.memoryTotal)) ГБ")
+            Text(monitor.memoryText)
         }
     }
 
-    private var networkTile: some View {
-        let net = monitor.network
-        return SystemTile(title: net.tileTitle) {
-            HStack(spacing: 5) {
-                Image(systemName: net.symbol, variableValue: net.signalLevel)
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(net.tint)
-                Text(net.title)
-                    .font(.system(size: 15, weight: .semibold, design: .rounded))
-                    .foregroundStyle(net.measuring ? Color.white.opacity(0.6) : .white)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
-            }
-            VStack(alignment: .leading, spacing: 1) {
-                Label(Self.speed(monitor.download), systemImage: "arrow.down")
-                Label(Self.speed(monitor.upload), systemImage: "arrow.up")
-                    .foregroundStyle(.white.opacity(0.6))
-            }
-            .font(.system(size: 11.5, weight: .semibold, design: .rounded))
-            .monospacedDigit()
-            .labelStyle(TightLabelStyle())
-            .foregroundStyle(.white)
-        } detail: {
-            Text(net.detail).monospacedDigit()
-        }
-        .help(net.help)
-    }
-
-    private var diskTile: some View {
-        SystemTile(title: "Диск") {
-            Text(Self.diskSize(monitor.diskFree)).tileValue(size: 20)
-        } detail: {
-            Text("свободно из \(Self.diskSize(monitor.diskTotal))")
-        }
-    }
-
-    private var pressureTitle: String {
+    private var title: String {
         switch monitor.pressure {
         case .normal: "Норма"
         case .warning: "Высокое"
@@ -93,36 +72,71 @@ struct SystemView: View {
         }
     }
 
-    private var pressureColor: Color {
+    private var color: Color {
         switch monitor.pressure {
         case .normal: .batteryGreen
         case .warning: .batteryYellow
         case .critical: .batteryRed
         }
     }
+}
 
-    // MARK: Форматирование
+struct NetworkTile: View {
+    let monitor: SystemMonitor
 
-    static func gb(_ bytes: UInt64) -> String {
-        let value = Double(bytes) / 1_073_741_824
-        return value >= 10 ? String(format: "%.0f", value) : String(format: "%.1f", value).replacingOccurrences(of: ".", with: ",")
+    var body: some View {
+        let net = monitor.network
+        SystemTile(title: net.tileTitle) {
+            HStack(spacing: 5) {
+                Image(systemName: net.symbol, variableValue: net.signalLevel)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(net.tint)
+                    .frame(width: 16)  // разные иконки (Wi-Fi, кабель) — одна ширина
+                Text(net.title)
+                    .font(.system(size: 14, weight: .semibold, design: .rounded))
+                    .foregroundStyle(net.measuring ? Color.white.opacity(0.6) : .white)
+                    .lineLimit(1)
+            }
+            NetworkSpeeds(monitor: monitor)
+        } detail: {
+            Text(net.detail).monospacedDigit()
+        }
+        .help(net.help)
     }
+}
 
-    static func speed(_ bytesPerSecond: Double?) -> String {
-        guard let b = bytesPerSecond else { return "—" }
-        if b >= 1_000_000 { return String(format: "%.1f МБ/с", b / 1_000_000).replacingOccurrences(of: ".", with: ",") }
-        if b >= 1_000 { return "\(Int(b / 1_000)) КБ/с" }
-        return "\(Int(b)) Б/с"
+/// Скорости — отдельно: меняются каждую секунду, а оценка Wi-Fi — редко.
+struct NetworkSpeeds: View {
+    let monitor: SystemMonitor
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Label(monitor.downloadText, systemImage: "arrow.down")
+            Label(monitor.uploadText, systemImage: "arrow.up")
+                .foregroundStyle(.white.opacity(0.6))
+        }
+        .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+        .monospacedDigit()
+        .labelStyle(TightLabelStyle())
+        .foregroundStyle(.white)
     }
+}
 
-    static func diskSize(_ bytes: Int64) -> String {
-        let gb = Double(bytes) / 1_000_000_000  // диски считаются в десятичных ГБ, как в Finder
-        if gb >= 1000 { return String(format: "%.1f ТБ", gb / 1000).replacingOccurrences(of: ".", with: ",") }
-        return "\(Int(gb.rounded())) ГБ"
+struct DiskTile: View {
+    let monitor: SystemMonitor
+
+    var body: some View {
+        SystemTile(title: "Диск · свободно") {
+            Text(monitor.diskFreeText).tileValue(size: 20)
+        } detail: {
+            Text("из \(monitor.diskTotalText)")
+        }
     }
 }
 
 /// Плитка: заголовок, значение и мелкая подпись снизу.
+/// Все четыре плитки строго одной ширины и ничего внутри не меняет размер шрифта на лету:
+/// когда меняется текст, меняются только символы — соседние элементы стоят на месте.
 struct SystemTile<Value: View, Detail: View>: View {
     let title: String
     @ViewBuilder var value: Value
@@ -139,10 +153,12 @@ struct SystemTile<Value: View, Detail: View>: View {
                 .font(.system(size: 10.5))
                 .foregroundStyle(.white.opacity(0.45))
                 .lineLimit(1)
-                .truncationMode(.middle)
-                .minimumScaleFactor(0.85)
+                .truncationMode(.tail)
                 .padding(.top, 6)
         }
+        // minWidth 0 — ширину плитки задаёт только место в ряду, а не длина текста,
+        // поэтому все четыре всегда равны и не «дышат».
+        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -152,7 +168,6 @@ private extension Text {
             .monospacedDigit()
             .foregroundStyle(.white)
             .lineLimit(1)
-            .minimumScaleFactor(0.7)
     }
 }
 

@@ -29,10 +29,10 @@ macOS
 | Батарея | `Features/Battery/BatteryMonitor.swift` | IOKit `IOPowerSources`: процент, кабель, зарядка, время; обновление по событиям системы (`IOPSNotificationCreateRunLoopSource`), события для чёлки: кабель, 20%, 10%, 100% |
 | | `Features/Battery/BatteryViews.swift` | значок батареи, карточка с кнопкой энергорежима, компактный вид события, цвета-сигналы |
 | | `Features/Battery/PowerMode.swift` | переключение энергорежима через быструю команду «Coddy Энергорежим» (R-004) |
-| Мониторинг | `Features/System/SystemMonitor.swift` | процессор (`host_processor_info`) и самый прожорливый процесс (`proc_pid_rusage`), давление памяти (`kern.memorystatus_vm_pressure_level`), сеть (`net.link.generic.ifdata` — точные 64-битные счётчики, как у netstat), диск, строка о Маке (IORegistry `product-name`); только пока открыт экран мониторинга |
-| | `Features/System/NetworkQuality.swift` | качество подключения: Wi-Fi (CoreWLAN: сигнал, шум, скорость связи, диапазон — раз в 4 с в фоне), адрес роутера (таблица маршрутов), ICMP-пинг роутера без прав администратора (раз в 2 с), оценка |
+| Мониторинг | `Features/System/SystemMonitor.swift` | процессор (`host_processor_info`) и самый прожорливый процесс (`proc_pid_rusage`), давление памяти (`kern.memorystatus_vm_pressure_level`), сеть (`net.link.generic.ifdata` — точные 64-битные счётчики, как у netstat), диск, строка о Маке (IORegistry `product-name`); только пока открыт экран мониторинга; один такт в секунду, процессы и пинг — каждый 3-й, диск — каждый 10-й; процессор и сеть — честное среднее за последние 3 с (скользящее окно); наружу отдаёт уже готовые строки и пишет их, только если видимое значение изменилось |
+| | `Features/System/NetworkQuality.swift` | качество подключения: сигнал Wi-Fi **событием** от macOS (`CWEventDelegate`), полный снимок только при открытии и смене сети; адрес роутера (таблица маршрутов); ICMP-пинг роутера без прав администратора раз в 3 с; оценка |
 | | `Features/System/ThermalMonitor.swift` | нагрев (`ProcessInfo.thermalState`, по событию) + градусник в шапке |
-| | `Features/System/SystemViews.swift` | строка о Маке, 4 плитки, кнопка в шапке; значения без анимации |
+| | `Features/System/SystemViews.swift` | строка о Маке, 4 плитки — отдельные виды (перерисовывается только изменившаяся), строго равной ширины, шрифт не уменьшается на лету — при смене текста ничего не сдвигается, кнопка в шапке; значения без анимации |
 | Бренд | `Notch/CoddyEyes.swift` | фирменные цвета и градиент, глаза, надпись «Coddy» |
 | Сборка | `scripts/build-app.sh`, `run.sh`, `install.sh`, `make-icon.sh`, `make-shortcut.py` | universal `.app`, запуск, установка в /Applications, иконка, файл быстрой команды |
 
