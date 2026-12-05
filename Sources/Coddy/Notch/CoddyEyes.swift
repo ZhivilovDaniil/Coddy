@@ -40,26 +40,30 @@ struct CoddyEyes: View {
     }
 }
 
-/// Фирменная надпись «Coddy»: скруглённый SF, рыжий градиент, буквы появляются по одной.
+/// Фирменная надпись «Coddy»: скруглённый SF, рыжий градиент. Печатается как на машинке:
+/// буквы появляются по одной слева направо, за ними мигает рыжий курсор.
 struct CoddyWordmark: View {
     var size: CGFloat = 15
-    /// Сколько букв видно.
+    /// Сколько букв напечатано.
     var shown: Int
+    /// Курсор виден.
+    var caret = false
 
     var body: some View {
-        HStack(spacing: 0) {
-            ForEach(Array(NotchViewModel.wordmark.enumerated()), id: \.offset) { index, letter in
-                let visible = index < shown
-                Text(String(letter))
-                    .font(.system(size: size, weight: .heavy, design: .rounded))
+        let font = Font.system(size: size, weight: .heavy, design: .rounded)
+        ZStack(alignment: .leading) {
+            // Невидимое полное слово держит ширину, чтобы надпись не прыгала при печати.
+            Text(String(NotchViewModel.wordmark)).font(font).opacity(0)
+            HStack(spacing: 1) {
+                Text(String(NotchViewModel.wordmark.prefix(shown)))
+                    .font(font)
                     .foregroundStyle(LinearGradient.coddy)
-                    .opacity(visible ? 1 : 0)
-                    .blur(radius: visible ? 0 : 4)
-                    .scaleEffect(visible ? 1 : 0.4, anchor: .bottom)
-                    .offset(y: visible ? 0 : size * 0.45)
+                RoundedRectangle(cornerRadius: 1)
+                    .fill(Color.coddyOrange)
+                    .frame(width: 2, height: size * 0.95)
+                    .opacity(caret ? 1 : 0)
             }
         }
-        .shadow(color: .coddyOrange.opacity(0.35), radius: 6)
         .fixedSize()
     }
 }

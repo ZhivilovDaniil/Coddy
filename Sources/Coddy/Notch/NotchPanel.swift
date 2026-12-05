@@ -6,12 +6,13 @@ import SwiftUI
 /// иначе пропускает их насквозь в меню-бар и окна.
 @MainActor
 final class NotchPanel: NSPanel {
-    let model = NotchViewModel()
+    let model: NotchViewModel
     private let debug: Bool
     private var notch: CGRect = .zero
     private var monitors: [Any] = []
 
-    init(debug: Bool) {
+    init(model: NotchViewModel, debug: Bool) {
+        self.model = model
         self.debug = debug
         super.init(
             contentRect: .zero,
@@ -51,7 +52,7 @@ final class NotchPanel: NSPanel {
 
     /// Движения мыши по экрану ловим событиями (разрешения macOS не нужны).
     /// Но когда мышь над самим Coddy, macOS не присылает событий неактивному окну —
-    /// поэтому, пока мышь в чёлке или панель открыта, дополнительно смотрим позицию 60 раз в секунду.
+    /// поэтому, пока курсор над чёлкой, дополнительно смотрим позицию 60 раз в секунду.
     private func startMouseTracking() {
         let events: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged, .rightMouseDragged]
         if let global = NSEvent.addGlobalMonitorForEvents(matching: events, handler: { [weak self] _ in
@@ -68,9 +69,15 @@ final class NotchPanel: NSPanel {
     }
 
     private var pollTimer: Timer?
+    private var lastPoint: CGPoint?
+    private var lastMode: NotchViewModel.Mode?
 
     private func updateMouse() {
         let point = NSEvent.mouseLocation
+        // Курсор не сдвинулся и чёлка в том же состоянии — делать нечего.
+        if point == lastPoint, model.mode == lastMode { return }
+        lastPoint = point
+        lastMode = model.mode
         let inside = hitRect().contains(point)
         if ignoresMouseEvents == inside { ignoresMouseEvents = !inside }
         model.setHovering(inside)
@@ -78,7 +85,9 @@ final class NotchPanel: NSPanel {
             // Глаза смотрят в сторону курсора.
             model.follow((point.x - notch.midX) / (NotchLayout.openSize.width * 0.3))
         }
-        let needPolling = inside || model.mode == .open
+        // Частая проверка — только пока курсор над чёлкой (над нашим окном macOS не шлёт событий).
+        // Ушёл — дальше узнаём из обычных событий мыши.
+        let needPolling = inside
         if needPolling, pollTimer == nil {
             let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated { self?.updateMouse() }

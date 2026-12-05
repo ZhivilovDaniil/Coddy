@@ -8,10 +8,11 @@ enum NotchLayout {
     static let bottomRadiusSmall: CGFloat = 10
     /// Радиус нижних углов раскрытой панели.
     static let bottomRadiusOpen: CGFloat = 24
-    /// Насколько чёлка вырастает в каждую сторону в приветствии.
-    static let greetingExtra: CGFloat = 74
+    /// Ширина «безопасной зоны» слева и справа от выреза в приветствии и компактном виде.
+    /// Всё содержимое стоит внутри этих зон и никогда не заходит под физический вырез.
+    static let sideWidth: CGFloat = 90
     /// Раскрытая панель (без ушек).
-    static let openSize = CGSize(width: 500, height: 196)
+    static let openSize = CGSize(width: 520, height: 206)
     /// Запас в окне под тень раскрытой панели.
     static let shadowMargin: CGFloat = 30
 
@@ -19,7 +20,7 @@ enum NotchLayout {
     static func bodySize(_ mode: NotchViewModel.Mode, notch: CGSize) -> CGSize {
         switch mode {
         case .closed: notch
-        case .greeting: CGSize(width: notch.width + 2 * greetingExtra, height: notch.height)
+        case .greeting, .compact: CGSize(width: notch.width + 2 * sideWidth, height: notch.height)
         case .open: CGSize(width: max(openSize.width, notch.width + 240), height: openSize.height)
         }
     }

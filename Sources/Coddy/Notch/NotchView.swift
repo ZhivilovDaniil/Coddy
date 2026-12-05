@@ -13,25 +13,18 @@ struct NotchView: View {
         let ear = NotchLayout.earRadius(mode)
         let size = NotchLayout.bodySize(mode, notch: notchSize)
         let shape = NotchShape(topRadius: ear, bottomRadius: NotchLayout.bottomRadius(mode))
-        let glow = model.glow
 
         ZStack(alignment: .top) {
-            // 1. Чёрное тело + тени. Не обрезается, чтобы тень и рыжий ореол были видны.
+            // 1. Чёрное тело + тень. Не обрезается, чтобы тень была видна.
             shape
                 .fill(Color.black)
                 .shadow(color: .black.opacity(mode == .open ? 0.5 : 0), radius: 20, y: 8)
-                .shadow(color: .coddyOrange.opacity(0.4 * glow), radius: 12)
 
             // 2. Содержимое — всегда в финальном размере, чёлка лишь «открывает» его.
             //    Так при анимации ничего не сплющивается и не прыгает.
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 .clipShape(shape)
-
-            // 3. Тонкая рыжая кайма при запуске — по бокам и снизу, без линии по краю экрана.
-            NotchShape(topRadius: ear, bottomRadius: NotchLayout.bottomRadius(mode), openTop: true)
-                .stroke(LinearGradient.coddy, lineWidth: 1)
-                .opacity(0.7 * glow)
 
             if debug { shape.stroke(Color.red, lineWidth: 1) }
         }
@@ -55,35 +48,69 @@ struct NotchView: View {
             Color.clear.frame(width: 0, height: 0)
 
         case .greeting:
-            let size = NotchLayout.bodySize(.greeting, notch: notchSize)
-            header {
-                CoddyWordmark(size: 15, shown: model.lettersShown)
+            sides {
+                CoddyEyes(height: 12, blink: model.blink, look: model.look)
+            } trailing: {
+                CoddyWordmark(size: 15, shown: model.lettersShown, caret: model.caretOn)
             }
-            .padding(.horizontal, 16)
-            .frame(width: size.width, height: size.height, alignment: .top)
-            .transition(.blurFade)
+            .transition(.sideContent)
+
+        case .compact:
+            if let event = model.batteryEvent {
+                sides {
+                    BatteryCompactLeading(event: event, battery: model.battery)
+                } trailing: {
+                    BatteryCompactTrailing(event: event, battery: model.battery)
+                }
+                .id(event)
+                .transition(.sideContent)
+            }
 
         case .open:
             let size = NotchLayout.bodySize(.open, notch: notchSize)
             VStack(spacing: 0) {
                 header {
-                    QuitButton()
+                    HStack(spacing: 8) {
+                        SystemButton(active: model.showingSystem) { model.toggleSystem() }
+                        QuitButton()
+                    }
                 }
                 .padding(.horizontal, 22)
-                WorkspaceView(shown: model.contentShown)
-                    .padding(.horizontal, 16)
-                    .padding(.top, 10)
-                    .padding(.bottom, 16)
+                ZStack {
+                    if model.showingSystem {
+                        SystemView(monitor: model.system, shown: model.contentShown)
+                            .transition(.opacity.combined(with: .scale(scale: 0.97)))
+                    } else {
+                        WorkspaceView(battery: model.battery, shown: model.contentShown)
+                            .transition(.opacity.combined(with: .scale(scale: 0.97)))
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 10)
+                .padding(.bottom, 16)
             }
             .frame(width: size.width, height: size.height, alignment: .top)
-            .transition(.blurFade)
+            .transition(.sideContent)
         }
+    }
+
+    /// Компактная раскладка: левая зона | место под вырезом | правая зона.
+    /// Содержимое каждой зоны стоит по её центру и не заходит под вырез.
+    private func sides<L: View, R: View>(@ViewBuilder leading: () -> L,
+                                         @ViewBuilder trailing: () -> R) -> some View {
+        HStack(spacing: 0) {
+            leading().frame(width: NotchLayout.sideWidth)
+            Color.clear.frame(width: notchSize.width)
+            trailing().frame(width: NotchLayout.sideWidth)
+        }
+        .frame(height: notchSize.height)
     }
 
     /// Верхняя строка на уровне выреза: глаза слева, справа — переданное (по центру — сам вырез).
     private func header<Trailing: View>(@ViewBuilder trailing: () -> Trailing) -> some View {
-        HStack {
+        HStack(spacing: 12) {
             CoddyEyes(height: 12, blink: model.blink, look: model.look)
+            ThermalBadge(thermal: model.thermal)
             Spacer(minLength: notchSize.width)
             trailing()
         }
@@ -102,64 +129,59 @@ struct QuitButton: View {
                 .frame(width: 26, height: 26)
                 .contentShape(Circle())
         }
-        .buttonStyle(QuitButtonStyle())
+        .buttonStyle(HeaderButtonStyle())
         .help("Выключить Coddy")
     }
 }
 
-private struct QuitButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .foregroundStyle(.white.opacity(configuration.isPressed ? 1 : 0.6))
-            .background(Circle().fill(Color.white.opacity(configuration.isPressed ? 0.2 : 0.08)))
-            .scaleEffect(configuration.isPressed ? 0.9 : 1)
-            .animation(.spring(response: 0.25, dampingFraction: 0.7), value: configuration.isPressed)
-    }
-}
-
-/// Рабочее пространство в раскрытой чёлке. Пока — заглушки будущих виджетов.
+/// Рабочее пространство в раскрытой чёлке.
 struct WorkspaceView: View {
+    let battery: BatteryMonitor
     var shown: Bool
 
     var body: some View {
         HStack(spacing: 10) {
-            WorkspaceCard(symbol: "battery.75percent", title: "Батарея", subtitle: "скоро", index: 0, shown: shown)
-            WorkspaceCard(symbol: "timer", title: "Таймер", subtitle: "скоро", index: 1, shown: shown)
+            WorkspaceCard(index: 0, shown: shown) {
+                BatteryCard(battery: battery)
+            }
+            WorkspaceCard(index: 1, shown: shown) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Image(systemName: "timer")
+                        .font(.system(size: 20, weight: .medium))
+                        .foregroundStyle(.white)
+                    Spacer(minLength: 0)
+                    Text("Таймер")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(.white)
+                    Text("скоро")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.white.opacity(0.45))
+                }
+            }
         }
     }
 }
 
-struct WorkspaceCard: View {
-    let symbol: String
-    let title: String
-    let subtitle: String
+/// Карточка рабочего пространства: фон и появление по очереди.
+struct WorkspaceCard<Content: View>: View {
     let index: Int
     var shown: Bool
+    var padding: CGFloat = 14
+    @ViewBuilder var content: Content
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Image(systemName: symbol)
-                .font(.system(size: 20, weight: .medium))
-                .foregroundStyle(.white)
-            Spacer(minLength: 0)
-            Text(title)
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(.white)
-            Text(subtitle)
-                .font(.system(size: 12))
-                .foregroundStyle(.white.opacity(0.45))
-        }
-        .padding(14)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(Color.white.opacity(0.07))
-        )
-        .opacity(shown ? 1 : 0)
-        .blur(radius: shown ? 0 : 6)
-        .scaleEffect(shown ? 1 : 0.94, anchor: .top)
-        .offset(y: shown ? 0 : -6)
-        .animation(.spring(response: 0.45, dampingFraction: 0.8).delay(shown ? Double(index) * 0.06 : 0), value: shown)
+        content
+            .padding(padding)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(Color.white.opacity(0.07))
+            )
+            .opacity(shown ? 1 : 0)
+            .blur(radius: shown ? 0 : 6)
+            .scaleEffect(shown ? 1 : 0.94, anchor: .top)
+            .offset(y: shown ? 0 : -6)
+            .animation(.spring(response: 0.45, dampingFraction: 0.8).delay(shown ? Double(index) * 0.06 : 0), value: shown)
     }
 }
 
@@ -176,5 +198,24 @@ private struct BlurFade: ViewModifier {
 extension AnyTransition {
     static var blurFade: AnyTransition {
         .modifier(active: BlurFade(active: true), identity: BlurFade(active: false))
+    }
+
+    /// Содержимое по бокам выреза: появляется, когда чёлка уже раздвинулась, исчезает раньше, чем она сожмётся.
+    static var sideContent: AnyTransition {
+        .asymmetric(
+            insertion: .modifier(active: SideFade(active: true), identity: SideFade(active: false))
+                .animation(.easeOut(duration: 0.22).delay(0.16)),
+            removal: .opacity.animation(.easeIn(duration: 0.1))
+        )
+    }
+}
+
+private struct SideFade: ViewModifier {
+    let active: Bool
+    func body(content: Content) -> some View {
+        content
+            .opacity(active ? 0 : 1)
+            .blur(radius: active ? 2 : 0)
+            .scaleEffect(active ? 0.9 : 1)
     }
 }

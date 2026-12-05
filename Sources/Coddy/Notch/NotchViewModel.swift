@@ -5,19 +5,29 @@ import SwiftUI
 @MainActor
 @Observable
 final class NotchViewModel {
-    enum Mode { case closed, greeting, open }
+    enum Mode { case closed, greeting, compact, open }
 
     static let wordmark = Array("Coddy")
 
+    let battery: BatteryMonitor
+    let system = SystemMonitor()
+    let thermal = ThermalMonitor()
+    /// В панели открыт мониторинг системы вместо виджетов.
+    private(set) var showingSystem = false
+
     private(set) var mode: Mode = .closed
+    /// Панель не закрывается сама (только для проверки: флаг запуска --open).
+    @ObservationIgnored var pinnedOpen = false
+    /// Событие батареи, которое сейчас показывает компактный вид.
+    private(set) var batteryEvent: BatteryEvent?
     /// Глаза закрыты (момент моргания).
     private(set) var blink = false
     /// Куда смотрят глаза: -1 влево, 0 прямо, 1 вправо.
     private(set) var look: CGFloat = 0
     /// Сколько букв надписи «Coddy» уже показано (только в приветствии).
     private(set) var lettersShown = 0
-    /// Рыжее свечение чёлки при запуске: 0 — нет, 1 — полностью.
-    private(set) var glow: Double = 0
+    /// Курсор печатной машинки в приветствии: виден ли сейчас (мигает).
+    private(set) var caretOn = false
     /// Карточки раскрытой панели видны (появляются чуть позже самой панели).
     private(set) var contentShown = false
 
@@ -25,6 +35,11 @@ final class NotchViewModel {
     private var openTask: Task<Void, Never>?
     private var closeTask: Task<Void, Never>?
     private var idleTask: Task<Void, Never>?
+    private var compactTask: Task<Void, Never>?
+
+    init(battery: BatteryMonitor) {
+        self.battery = battery
+    }
 
     private let openSpring = Animation.spring(response: 0.5, dampingFraction: 0.8)
     private let closeSpring = Animation.spring(response: 0.42, dampingFraction: 0.95)
@@ -36,10 +51,17 @@ final class NotchViewModel {
         greetTask?.cancel()
         greetTask = Task {
             guard await pause(350) else { return }
-            withAnimation(.easeOut(duration: 0.9)) { glow = 1 }
             withAnimation(openSpring) { mode = .greeting }
-            guard await pause(180) else { return }
-            await revealLetters(step: 75)
+            guard await pause(300) else { return }
+            // Курсор мигнул — и «Coddy» печатается по букве, как на машинке.
+            guard await blinkCaret(times: 1) else { return }
+            caretOn = true
+            for i in 1...Self.wordmark.count {
+                lettersShown = i
+                guard await pause(Int.random(in: 85...150)) else { return }
+            }
+            guard await blinkCaret(times: 2) else { return }
+            caretOn = false
 
             guard await pause(250) else { return }
             withAnimation(.easeInOut(duration: 0.3)) { look = -1 }
@@ -50,13 +72,46 @@ final class NotchViewModel {
             guard await pause(280) else { return }
             await blinkOnce()
 
-            guard await pause(350) else { return }
-            withAnimation(.easeInOut(duration: 0.9)) { glow = 0 }
-            guard await pause(450) else { return }
+            guard await pause(700) else { return }
             withAnimation(closeSpring) {
                 mode = .closed
                 lettersShown = 0
             }
+        }
+    }
+
+    /// Переключить панель: виджеты ⇄ мониторинг системы.
+    func toggleSystem() {
+        withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { showingSystem.toggle() }
+    }
+
+    // MARK: События
+
+    /// Чёлка сама показывает событие батареи на пару секунд.
+    /// Если панель открыта — не перебиваем её: карточка и так обновится.
+    func show(_ event: BatteryEvent) {
+        guard mode != .open else { return }
+        greetTask?.cancel()
+        compactTask?.cancel()
+        caretOn = false
+        let duration: Int = switch event {
+        case .unplugged: 2200
+        case .low: 4000
+        case .pluggedIn, .full, .lowPower: 2600
+        }
+        compactTask = Task {
+            if mode == .compact, batteryEvent != event {
+                // Новое событие поверх старого — мягко сменить содержимое.
+                withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { batteryEvent = event }
+            } else {
+                batteryEvent = event
+                lettersShown = 0
+                withAnimation(openSpring) { mode = .compact }
+            }
+            guard await pause(duration) else { return }
+            withAnimation(closeSpring) { mode = .closed }
+            guard await pause(500) else { return }
+            batteryEvent = nil
         }
     }
 
@@ -74,6 +129,7 @@ final class NotchViewModel {
                 open()
             }
         } else {
+            if pinnedOpen { return }
             if mode != .open {
                 openTask?.cancel()
                 openTask = nil
@@ -97,10 +153,12 @@ final class NotchViewModel {
         withAnimation(.easeOut(duration: 0.14)) { look = target }
     }
 
-    private func open() {
+    /// Открыть панель (наведение; также флаг запуска --open для проверки без мыши).
+    func open() {
         greetTask?.cancel()
+        compactTask?.cancel()
         lettersShown = 0
-        if glow > 0 { withAnimation(.easeOut(duration: 0.4)) { glow = 0 } }
+        caretOn = false
         withAnimation(openSpring) { mode = .open }
         openTask = Task {
             guard await pause(80) else { return }
@@ -116,6 +174,7 @@ final class NotchViewModel {
         idleTask?.cancel()
         idleTask = nil
         contentShown = false
+        showingSystem = false
         withAnimation(closeSpring) {
             mode = .closed
             look = 0
@@ -143,11 +202,15 @@ final class NotchViewModel {
 
     // MARK: Помощники
 
-    private func revealLetters(step: Int) async {
-        for i in 1...Self.wordmark.count {
-            withAnimation(.spring(response: 0.38, dampingFraction: 0.62)) { lettersShown = i }
-            guard await pause(step) else { return }
+    /// Курсор мигает: false — если задачу отменили.
+    private func blinkCaret(times: Int) async -> Bool {
+        for _ in 0..<times {
+            caretOn = true
+            guard await pause(260) else { return false }
+            caretOn = false
+            guard await pause(220) else { return false }
         }
+        return true
     }
 
     private func blinkOnce() async {
