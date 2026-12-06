@@ -1,6 +1,6 @@
 import AppKit
 
-// coddy-event claude
+// coddy-event claude | status
 //
 // Вызывается хуками Claude Code (см. scripts/install-claude-hooks.sh). Читает из stdin JSON хука,
 // берёт из него только тип события, id сессии и папку проекта и отправляет Coddy системное
@@ -10,9 +10,40 @@ import AppKit
 /// Имя уведомления — общее с Coddy (ClaudeMonitor.notificationName).
 let notificationName = Notification.Name("com.zhivilovdaniil.coddy.claude")
 
-guard CommandLine.arguments.dropFirst().first == "claude" else { exit(0) }
+let mode = CommandLine.arguments.dropFirst().first
+guard mode == "claude" || mode == "status" else { exit(0) }
 // Запустили руками из терминала — stdin не ждём.
 guard isatty(STDIN_FILENO) == 0 else { exit(0) }
+
+// coddy-event status — строка состояния Claude Code (statusLine): передаёт Coddy лимиты подписки
+// (5-часовое окно и неделя) и печатает короткую строку для самой строки состояния.
+if mode == "status" {
+    let data = FileHandle.standardInput.readDataToEndOfFile()
+    let json = ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any]) ?? [:]
+    let limits = json["rate_limits"] as? [String: Any]
+    func window(_ key: String) -> (Double, Double)? {
+        guard let w = limits?[key] as? [String: Any],
+              let used = (w["used_percentage"] as? NSNumber)?.doubleValue else { return nil }
+        return (used, (w["resets_at"] as? NSNumber)?.doubleValue ?? 0)
+    }
+    var info: [String: Any] = ["time": Date().timeIntervalSince1970]
+    var parts: [String] = []
+    if let model = (json["model"] as? [String: Any])?["display_name"] as? String { parts.append(model) }
+    if let (used, reset) = window("five_hour") {
+        info["five"] = used; info["fiveReset"] = reset
+        parts.append("5ч \(Int(used.rounded()))%")
+    }
+    if let (used, reset) = window("seven_day") {
+        info["week"] = used; info["weekReset"] = reset
+        parts.append("нед \(Int(used.rounded()))%")
+    }
+    if info["five"] != nil || info["week"] != nil {
+        DistributedNotificationCenter.default().postNotificationName(
+            Notification.Name("com.zhivilovdaniil.coddy.limits"), object: nil, userInfo: info, deliverImmediately: true)
+    }
+    print(parts.joined(separator: " · "))
+    exit(0)
+}
 
 let input = FileHandle.standardInput.readDataToEndOfFile()
 guard let json = (try? JSONSerialization.jsonObject(with: input)) as? [String: Any],

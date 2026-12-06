@@ -44,11 +44,14 @@ struct ClaudeCard: View {
                 Text("Claude")
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(.white)
-                Spacer(minLength: 0)
                 if sessions.count > 3 {
-                    Text("ещё \(sessions.count - 3)")
+                    Text("+\(sessions.count - 3)")
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(.white.opacity(0.45))
+                }
+                Spacer(minLength: 4)
+                if let limits = monitor.limits {
+                    ClaudeLimitsLabel(limits: limits, updated: monitor.limitsUpdated)
                 }
             }
             Spacer(minLength: 0)
@@ -262,4 +265,62 @@ struct ClaudeCompactTrailing: View {
         case .failed: .batteryRed
         }
     }
+}
+
+/// Лимиты подписки справа от «Claude»: «5ч 23% · нед 41%». Цвет — только сигнал:
+/// рыжий — 80% и больше, красный — 95% и больше. При наведении — когда сброс и когда обновлено.
+struct ClaudeLimitsLabel: View {
+    let limits: ClaudeLimits
+    let updated: Date?
+
+    var body: some View {
+        let now = Date.now
+        HStack(spacing: 0) {
+            if let w = limits.fiveHour { part("5ч", w.current(now: now)) }
+            if limits.fiveHour != nil, limits.week != nil {
+                Text(" · ").foregroundStyle(.white.opacity(0.3))
+            }
+            if let w = limits.week { part("нед", w.current(now: now)) }
+        }
+        .font(.system(size: 11, weight: .medium))
+        .monospacedDigit()
+        .lineLimit(1)
+        .fixedSize()
+        .help(tooltip(now: now))
+    }
+
+    private func part(_ name: String, _ used: Int) -> some View {
+        HStack(spacing: 3) {
+            Text(name).foregroundStyle(.white.opacity(0.4))
+            Text("\(used)%").foregroundStyle(color(used))
+        }
+    }
+
+    private func color(_ used: Int) -> Color {
+        if used >= 95 { return .batteryRed }
+        if used >= 80 { return .coddyOrange }
+        return .white.opacity(0.7)
+    }
+
+    private func tooltip(now: Date) -> String {
+        var lines: [String] = []
+        if let r = limits.fiveHour?.resetsAt, r > now { lines.append("5-часовое окно: сброс в \(Self.time.string(from: r))") }
+        if let r = limits.week?.resetsAt, r > now { lines.append("Неделя: сброс \(Self.day.string(from: r))") }
+        if let updated { lines.append("Обновлено \(ClaudeTime.ago(now.timeIntervalSince(updated)))") }
+        return lines.joined(separator: "\n")
+    }
+
+    private static let time: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "ru_RU")
+        f.dateFormat = "HH:mm"
+        return f
+    }()
+
+    private static let day: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "ru_RU")
+        f.dateFormat = "EEEEEE d MMM, HH:mm"
+        return f
+    }()
 }

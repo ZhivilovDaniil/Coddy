@@ -16,6 +16,24 @@ struct ClaudeNotice: Hashable {
     let appBundle: String?
 }
 
+/// Лимиты подписки Claude: 5-часовое окно и неделя (из строки состояния Claude Code).
+struct ClaudeLimits: Equatable {
+    struct Window: Equatable {
+        /// Использовано, 0–100 (целое — так и показываем).
+        var used: Int
+        var resetsAt: Date?
+
+        /// Окно уже сбросилось — использовано 0.
+        func current(now: Date) -> Int {
+            if let resetsAt, now >= resetsAt { return 0 }
+            return used
+        }
+    }
+
+    var fiveHour: Window?
+    var week: Window?
+}
+
 /// Одна сессия Claude Code.
 struct ClaudeSession: Identifiable, Equatable {
     enum State: Equatable {
@@ -50,6 +68,7 @@ struct ClaudeSession: Identifiable, Equatable {
 final class ClaudeMonitor {
     /// Общее с `coddy-event` имя уведомления.
     nonisolated static let notificationName = Notification.Name("com.zhivilovdaniil.coddy.claude")
+    nonisolated static let limitsNotificationName = Notification.Name("com.zhivilovdaniil.coddy.limits")
 
     /// Работа без событий дольше этого — считаем, что её прервали (Esc не вызывает хук Stop).
     static let staleWork: TimeInterval = 20 * 60
@@ -59,11 +78,17 @@ final class ClaudeMonitor {
     private(set) var sessions: [String: ClaudeSession] = [:]
     /// Хуки Coddy прописаны в настройках Claude Code.
     private(set) var hooksInstalled = false
+    /// Лимиты подписки; nil — данных ещё не было.
+    private(set) var limits: ClaudeLimits?
+    /// Когда лимиты пришли последний раз. Не наблюдается: приходят с каждым ответом Claude,
+    /// а перерисовка нужна только при смене цифр. Читается при открытии карточки.
+    @ObservationIgnored private(set) var limitsUpdated: Date?
 
     /// Событие, которое чёлка показывает сама (вызывается уже после решения «показывать ли»).
     @ObservationIgnored var onAlert: ((ClaudeNotice) -> Void)?
 
     @ObservationIgnored private var observer: NSObjectProtocol?
+    @ObservationIgnored private var limitsObserver: NSObjectProtocol?
     /// Время последнего события по сессиям. Не наблюдается: обновляется на каждом действии Claude,
     /// а перерисовка нужна только когда меняется видимое.
     @ObservationIgnored private var lastEvent: [String: Date] = [:]
@@ -75,6 +100,12 @@ final class ClaudeMonitor {
         ) { [weak self] note in
             guard let event = Event(note.userInfo) else { return }
             MainActor.assumeIsolated { self?.handle(event) }
+        }
+        limitsObserver = DistributedNotificationCenter.default().addObserver(
+            forName: Self.limitsNotificationName, object: nil, queue: .main
+        ) { [weak self] note in
+            guard let update = LimitsUpdate(note.userInfo) else { return }
+            MainActor.assumeIsolated { self?.handle(update) }
         }
     }
 
@@ -132,6 +163,44 @@ final class ClaudeMonitor {
             pid = (info["pid"] as? Int).map { pid_t($0) }
             bundle = info["bundle"] as? String
         }
+    }
+
+    private struct LimitsUpdate: Sendable {
+        let five: ClaudeLimits.Window?
+        let week: ClaudeLimits.Window?
+        let time: Date
+
+        init?(_ info: [AnyHashable: Any]?) {
+            guard let info else { return nil }
+            func window(_ key: String) -> ClaudeLimits.Window? {
+                guard let used = info[key] as? Double else { return nil }
+                let reset = (info[key + "Reset"] as? Double).flatMap { $0 > 0 ? Date(timeIntervalSince1970: $0) : nil }
+                return ClaudeLimits.Window(used: max(0, min(100, Int(used.rounded()))), resetsAt: reset)
+            }
+            five = window("five")
+            week = window("week")
+            guard five != nil || week != nil else { return nil }
+            time = (info["time"] as? Double).map(Date.init(timeIntervalSince1970:)) ?? .now
+        }
+    }
+
+    /// Склейка данных из разных сессий: у каждой свой снимок, и он может быть устаревшим.
+    /// Внутри одного окна расход только растёт — берём больший; новее время сброса — значит, новое окно.
+    private static func merge(_ old: ClaudeLimits.Window?, _ new: ClaudeLimits.Window?) -> ClaudeLimits.Window? {
+        guard let new else { return old }
+        guard let old else { return new }
+        let o = old.resetsAt ?? .distantPast, n = new.resetsAt ?? .distantPast
+        if n > o { return new }
+        if n < o { return old }
+        return ClaudeLimits.Window(used: max(old.used, new.used), resetsAt: old.resetsAt)
+    }
+
+    private func handle(_ update: LimitsUpdate) {
+        limitsUpdated = max(update.time, limitsUpdated ?? .distantPast)
+        let new = ClaudeLimits(fiveHour: Self.merge(limits?.fiveHour, update.five),
+                               week: Self.merge(limits?.week, update.week))
+        // Пишем, только если поменялись цифры или время сброса.
+        if new != limits { limits = new }
     }
 
     private func handle(_ event: Event) {

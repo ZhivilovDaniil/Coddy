@@ -1,7 +1,8 @@
 #!/bin/sh
-# Подключает Coddy к Claude Code: добавляет хуки в ~/.claude/settings.json.
+# Подключает Coddy к Claude Code: добавляет хуки и строку состояния в ~/.claude/settings.json.
 # Хуки вызывают /Applications/Coddy.app/Contents/MacOS/coddy-event — чёлка узнаёт,
 # что Claude работает, закончил или ждёт ответа. Работают в фоне (async): Claude не ждёт Coddy.
+# Строка состояния (если своей нет) передаёт Coddy лимиты подписки: 5-часовое окно и неделя.
 #
 #   ./scripts/install-claude-hooks.sh           — подключить (повторный запуск ничего не дублирует)
 #   ./scripts/install-claude-hooks.sh --remove  — отключить
@@ -80,6 +81,19 @@ if hooks:
     data["hooks"] = hooks
 else:
     data.pop("hooks", None)
+
+# Строка состояния: передаёт Coddy лимиты подписки (5 ч и неделя). Чужую не трогаем.
+status = data.get("statusLine")
+status_ours = isinstance(status, dict) and "coddy-event" in str(status.get("command", ""))
+if mode == "install":
+    if status is None or status_ours:
+        data["statusLine"] = {"type": "command",
+                              "command": f'[ -x "{event}" ] && "{event}" status; exit 0'}
+    else:
+        print("Внимание: у тебя уже своя строка состояния (statusLine) — оставил её; "
+              "лимиты Claude в Coddy без неё не появятся.", file=sys.stderr)
+elif status_ours:
+    del data["statusLine"]
 
 tmp = path + ".coddy-tmp"
 with open(tmp, "w", encoding="utf-8") as f:
