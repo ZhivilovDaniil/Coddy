@@ -1,6 +1,6 @@
 # Архитектура
 
-**Обновлено:** 2026-12-06 (батарея)
+**Обновлено:** 2026-12-06 (статус Claude Code)
 
 Описывает, как проект устроен сейчас. Меняется в той же задаче, что и код.
 
@@ -12,6 +12,7 @@ macOS
  └─ мышь (события + опрос, пока мышь в чёлке) ─────┼─▶ NotchPanel ─▶ NotchViewModel ─▶ NotchView (SwiftUI)
                                                    │    (окно)        (состояние,       (форма, глаза,
                                                    │                   анимации)         рабочее пространство)
+Claude Code ─ хуки (async) ─▶ coddy-event ─ DistributedNotificationCenter ─▶ ClaudeMonitor ─▶ NotchViewModel.show / ClaudeCard
 ```
 
 ## Части и точки входа
@@ -23,7 +24,7 @@ macOS
 | Геометрия | `Notch/NotchGeometry.swift` | прямоугольник выреза (`safeAreaInsets`, `auxiliaryTopLeft/RightArea`); без выреза — псевдо-чёлка 200 pt |
 | Размеры | `Notch/NotchLayout.swift` | размеры чёлки в каждом состоянии, размер окна |
 | Окно | `Notch/NotchPanel.swift` | `NSPanel` над меню-баром; клики только над чёрной формой; слежение за мышью |
-| Состояние | `Notch/NotchViewModel.swift` | режим (закрыта / приветствие / открыта), глаза, буквы, свечение; все анимации |
+| Состояние | `Notch/NotchViewModel.swift` | режим (закрыта / приветствие / компактная / открыта), глаза, буквы; все анимации; компактные события `NotchEvent` (батарея, Claude): одного источника заменяют друг друга, разных — идут по очереди без закрытия чёлки |
 | Вид | `Notch/NotchView.swift` | слои: чёрное тело с тенью → содержимое в финальном размере (обрезано формой вместе с появляющимися/исчезающими видами — `compositingGroup`); содержимое растёт той же пружиной, что и чёлка (`AnyTransition.panelContent`), без отдельных таймеров; карточки, кнопка ⏻ |
 | Форма | `Notch/NotchShape.swift` | «ушки» у края экрана + скруглённый низ, точные дуги, анимируемые радиусы |
 | Батарея | `Features/Battery/BatteryMonitor.swift` | IOKit `IOPowerSources`: процент, кабель, зарядка, время; обновление по событиям системы (`IOPSNotificationCreateRunLoopSource`), события для чёлки: кабель, 20%, 10%, 100% |
@@ -33,6 +34,11 @@ macOS
 | | `Features/System/NetworkQuality.swift` | качество подключения: сигнал Wi-Fi **событием** от macOS (`CWEventDelegate`), полный снимок только при открытии и смене сети; адрес роутера (таблица маршрутов); ICMP-пинг роутера без прав администратора раз в 3 с; оценка |
 | | `Features/System/ThermalMonitor.swift` | нагрев (`ProcessInfo.thermalState`, по событию) + градусник в шапке |
 | | `Features/System/SystemViews.swift` | строка о Маке, 4 плитки — отдельные виды (перерисовывается только изменившаяся), строго равной ширины, шрифт не уменьшается на лету — при смене текста ничего не сдвигается, кнопка в шапке; значения без анимации |
+| Claude | `Sources/CoddyEvent/main.swift` | программа `coddy-event` (лежит в `Coddy.app/Contents/MacOS`): читает JSON хука из stdin, переводит событие в состояние (ready / working / permission / asking / idle / done / failed / ended), находит по родительским процессам приложение с окном (VS Code, Терминал) и tty сессии, шлёт уведомление; ничего не печатает, всегда код 0 |
+| | `Features/Claude/ClaudeMonitor.swift` | сессии Claude по событиям (без опросов); опоздавшие события отбрасываются по времени; пишет в `@Observable`, только если видимое изменилось; решает, показывать ли «Готово / Ждёт тебя / Ошибка» (не показывает, если окно сессии и так впереди), звук (`NSSound`: Pop / Glass / Basso); вывод окна сессии вперёд |
+| | `Features/Claude/ClaudeApps.swift` | значки приложений; переход к сессии: Терминал/iTerm — вкладка по tty через AppleScript, остальное (VS Code, Claude.app) — приложение вперёд; открывать папку в VS Code нельзя — перезагружает окно |
+| | `Features/Claude/ClaudeViews.swift` | карточка (одна сессия крупно, несколько — до 3 строк по важности, «Тихо», «Не подключён»), секундомер/«N мин назад» через `TimelineView` (тикает только пока карточка видна), компактный вид |
+| | `scripts/install-claude-hooks.sh` | вписывает хуки в `~/.claude/settings.json` (копия файла, чужие хуки не трогает, повтор не дублирует), `--remove` — убирает |
 | Бренд | `Notch/CoddyEyes.swift` | фирменные цвета и градиент, глаза, надпись «Coddy» |
 | Сборка | `scripts/build-app.sh`, `run.sh`, `install.sh`, `make-icon.sh`, `make-shortcut.py` | universal `.app`, запуск, установка в /Applications, иконка, файл быстрой команды |
 

@@ -11,7 +11,8 @@ struct NotchView: View {
     var body: some View {
         let mode = model.mode
         let ear = NotchLayout.earRadius(mode)
-        let size = NotchLayout.bodySize(mode, notch: notchSize)
+        let side = mode == .compact ? (model.event?.sideWidth ?? NotchLayout.sideWidth) : NotchLayout.sideWidth
+        let size = NotchLayout.bodySize(mode, notch: notchSize, side: side)
         let shape = NotchShape(topRadius: ear, bottomRadius: NotchLayout.bottomRadius(mode))
 
         ZStack(alignment: .top) {
@@ -59,14 +60,25 @@ struct NotchView: View {
             .transition(.sideContent)
 
         case .compact:
-            if let event = model.batteryEvent {
+            switch model.event {
+            case .battery(let event):
                 sides {
                     BatteryCompactLeading(event: event, battery: model.battery)
                 } trailing: {
                     BatteryCompactTrailing(event: event, battery: model.battery)
                 }
-                .id(event)
+                .id(model.event)
                 .transition(.sideContent)
+            case .claude(let notice):
+                sides(width: NotchLayout.sideWidthWide) {
+                    ClaudeCompactLeading(notice: notice)
+                } trailing: {
+                    ClaudeCompactTrailing(alert: notice.alert)
+                }
+                .id(model.event)
+                .transition(.sideContent)
+            case nil:
+                EmptyView()
             }
 
         case .open:
@@ -84,7 +96,7 @@ struct NotchView: View {
                         SystemView(monitor: model.system)
                             .transition(.opacity.combined(with: .scale(scale: 0.97)))
                     } else {
-                        WorkspaceView(battery: model.battery)
+                        WorkspaceView(battery: model.battery, claude: model.claude)
                             .transition(.opacity.combined(with: .scale(scale: 0.97)))
                     }
                 }
@@ -100,12 +112,13 @@ struct NotchView: View {
 
     /// Компактная раскладка: левая зона | место под вырезом | правая зона.
     /// Содержимое каждой зоны стоит по её центру и не заходит под вырез.
-    private func sides<L: View, R: View>(@ViewBuilder leading: () -> L,
+    private func sides<L: View, R: View>(width: CGFloat = NotchLayout.sideWidth,
+                                         @ViewBuilder leading: () -> L,
                                          @ViewBuilder trailing: () -> R) -> some View {
         HStack(spacing: 0) {
-            leading().frame(width: NotchLayout.sideWidth)
+            leading().frame(width: width)
             Color.clear.frame(width: notchSize.width)
-            trailing().frame(width: NotchLayout.sideWidth)
+            trailing().frame(width: width)
         }
         .frame(height: notchSize.height)
     }
@@ -141,6 +154,7 @@ struct QuitButton: View {
 /// Рабочее пространство в раскрытой чёлке.
 struct WorkspaceView: View {
     let battery: BatteryMonitor
+    let claude: ClaudeMonitor
 
     var body: some View {
         HStack(spacing: 10) {
@@ -148,18 +162,7 @@ struct WorkspaceView: View {
                 BatteryCard(battery: battery)
             }
             WorkspaceCard {
-                VStack(alignment: .leading, spacing: 6) {
-                    Image(systemName: "timer")
-                        .font(.system(size: 20, weight: .medium))
-                        .foregroundStyle(.white)
-                    Spacer(minLength: 0)
-                    Text("Таймер")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(.white)
-                    Text("скоро")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.white.opacity(0.45))
-                }
+                ClaudeCard(monitor: claude)
             }
         }
     }

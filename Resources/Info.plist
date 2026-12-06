@@ -6,6 +6,8 @@
     <string>Coddy</string>
     <key>CFBundleIconFile</key>
     <string>AppIcon</string>
+    <key>NSAppleEventsUsageDescription</key>
+    <string>Coddy переключает на вкладку Терминала, где идёт сессия Claude.</string>
     <key>CFBundleIdentifier</key>
     <string>com.zhivilovdaniil.coddy</string>
     <key>CFBundleName</key>

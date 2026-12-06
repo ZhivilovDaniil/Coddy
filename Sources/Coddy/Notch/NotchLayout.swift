@@ -11,16 +11,18 @@ enum NotchLayout {
     /// Ширина «безопасной зоны» слева и справа от выреза в приветствии и компактном виде.
     /// Всё содержимое стоит внутри этих зон и никогда не заходит под физический вырез.
     static let sideWidth: CGFloat = 90
+    /// Боковые зоны для событий Claude шире: слева значок приложения и имя проекта.
+    static let sideWidthWide: CGFloat = 120
     /// Раскрытая панель (без ушек).
     static let openSize = CGSize(width: 520, height: 206)
     /// Запас в окне под тень раскрытой панели.
     static let shadowMargin: CGFloat = 30
 
     /// Размер чёрного тела (без ушек).
-    static func bodySize(_ mode: NotchViewModel.Mode, notch: CGSize) -> CGSize {
+    static func bodySize(_ mode: NotchViewModel.Mode, notch: CGSize, side: CGFloat = sideWidth) -> CGSize {
         switch mode {
         case .closed: notch
-        case .greeting, .compact: CGSize(width: notch.width + 2 * sideWidth, height: notch.height)
+        case .greeting, .compact: CGSize(width: notch.width + 2 * side, height: notch.height)
         case .open: CGSize(width: max(openSize.width, notch.width + 240), height: openSize.height)
         }
     }

@@ -1,6 +1,40 @@
 import Observation
 import SwiftUI
 
+/// Событие, которое чёлка показывает сама в компактном виде.
+enum NotchEvent: Hashable {
+    case battery(BatteryEvent)
+    case claude(ClaudeNotice)
+
+    /// Сколько показывать, мс.
+    var duration: Int {
+        switch self {
+        case .battery(.unplugged): 2200
+        case .battery(.low): 4000
+        case .battery: 2600
+        case .claude(let n): n.alert == .done ? 3000 : 4500
+        }
+    }
+
+    /// Ширина боковых зон компактного вида.
+    var sideWidth: CGFloat {
+        switch self {
+        case .battery: NotchLayout.sideWidth
+        case .claude: NotchLayout.sideWidthWide
+        }
+    }
+
+    /// События одного источника заменяют друг друга (кабель → «Заряжено»; новое состояние той же сессии),
+    /// разных — идут по очереди (батарея и Claude, две разные сессии Claude).
+    func sameSource(as other: NotchEvent) -> Bool {
+        switch (self, other) {
+        case (.battery, .battery): true
+        case (.claude(let a), .claude(let b)): a.session == b.session
+        default: false
+        }
+    }
+}
+
 /// Состояние чёлки и все её анимации.
 @MainActor
 @Observable
@@ -10,6 +44,7 @@ final class NotchViewModel {
     static let wordmark = Array("Coddy")
 
     let battery: BatteryMonitor
+    let claude: ClaudeMonitor
     let system = SystemMonitor()
     let thermal = ThermalMonitor()
     /// В панели открыт мониторинг системы вместо виджетов.
@@ -18,8 +53,10 @@ final class NotchViewModel {
     private(set) var mode: Mode = .closed
     /// Панель не закрывается сама (только для проверки: флаг запуска --open).
     @ObservationIgnored var pinnedOpen = false
-    /// Событие батареи, которое сейчас показывает компактный вид.
-    private(set) var batteryEvent: BatteryEvent?
+    /// Событие, которое сейчас показывает компактный вид.
+    private(set) var event: NotchEvent?
+    /// События, ждущие своей очереди, пока показывается другое.
+    @ObservationIgnored private var pending: [NotchEvent] = []
     /// Глаза закрыты (момент моргания).
     private(set) var blink = false
     /// Куда смотрят глаза: -1 влево, 0 прямо, 1 вправо.
@@ -35,8 +72,9 @@ final class NotchViewModel {
     private var idleTask: Task<Void, Never>?
     private var compactTask: Task<Void, Never>?
 
-    init(battery: BatteryMonitor) {
+    init(battery: BatteryMonitor, claude: ClaudeMonitor) {
         self.battery = battery
+        self.claude = claude
     }
 
     private let openSpring = Animation.spring(response: 0.36, dampingFraction: 0.84)
@@ -85,31 +123,39 @@ final class NotchViewModel {
 
     // MARK: События
 
-    /// Чёлка сама показывает событие батареи на пару секунд.
+    /// Чёлка сама показывает событие на пару секунд.
     /// Если панель открыта — не перебиваем её: карточка и так обновится.
-    func show(_ event: BatteryEvent) {
+    /// Показывается событие другого источника — новое ждёт очереди; того же — сразу заменяет.
+    func show(_ new: NotchEvent) {
         guard mode != .open else { return }
+        if mode == .compact, compactTask != nil, let current = event, !current.sameSource(as: new) {
+            if current != new, !pending.contains(new) { pending.append(new) }
+            return
+        }
+        pending.removeAll { $0.sameSource(as: new) }
         greetTask?.cancel()
         compactTask?.cancel()
         caretOn = false
-        let duration: Int = switch event {
-        case .unplugged: 2200
-        case .low: 4000
-        case .pluggedIn, .full, .lowPower: 2600
-        }
         compactTask = Task {
-            if mode == .compact, batteryEvent != event {
-                // Новое событие поверх старого — мягко сменить содержимое.
-                withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { batteryEvent = event }
-            } else {
-                batteryEvent = event
-                lettersShown = 0
-                withAnimation(openSpring) { mode = .compact }
+            var next: NotchEvent? = new
+            while let item = next {
+                if mode == .compact, event != nil {
+                    // Новое событие поверх старого — мягко сменить содержимое, не закрывая чёлку.
+                    if event != item {
+                        withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { event = item }
+                    }
+                } else {
+                    event = item
+                    lettersShown = 0
+                    withAnimation(openSpring) { mode = .compact }
+                }
+                guard await pause(item.duration) else { return }
+                next = pending.isEmpty ? nil : pending.removeFirst()
             }
-            guard await pause(duration) else { return }
             withAnimation(closeSpring) { mode = .closed }
+            compactTask = nil
             guard await pause(500) else { return }
-            batteryEvent = nil
+            if mode != .compact { event = nil }
         }
     }
 
@@ -155,6 +201,8 @@ final class NotchViewModel {
     func open() {
         greetTask?.cancel()
         compactTask?.cancel()
+        compactTask = nil
+        pending.removeAll()
         lettersShown = 0
         caretOn = false
         openTask = nil
