@@ -57,6 +57,7 @@ final class NotchViewModel {
     private(set) var event: NotchEvent?
     /// События, ждущие своей очереди, пока показывается другое.
     @ObservationIgnored private var pending: [NotchEvent] = []
+    static let maxPending = 3
     /// Глаза закрыты (момент моргания).
     private(set) var blink = false
     /// Куда смотрят глаза: -1 влево, 0 прямо, 1 вправо.
@@ -129,7 +130,13 @@ final class NotchViewModel {
     func show(_ new: NotchEvent) {
         guard mode != .open else { return }
         if mode == .compact, compactTask != nil, let current = event, !current.sameSource(as: new) {
-            if current != new, !pending.contains(new) { pending.append(new) }
+            if current != new, !pending.contains(new) {
+                // Событие той же сессии заменяет её прежнее в очереди.
+                pending.removeAll { $0.sameSource(as: new) }
+                pending.append(new)
+                // Очередь короткая: при пачке событий показываем последние, остальное видно в карточке.
+                if pending.count > Self.maxPending { pending.removeFirst(pending.count - Self.maxPending) }
+            }
             return
         }
         pending.removeAll { $0.sameSource(as: new) }
