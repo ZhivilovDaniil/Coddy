@@ -113,6 +113,7 @@ final class ClaudeMonitor {
 
     func start() {
         refreshHooksInstalled()
+        loadSavedLimits()
         observer = DistributedNotificationCenter.default().addObserver(
             forName: Self.notificationName, object: nil, queue: .main
         ) { [weak self] note in
@@ -218,9 +219,49 @@ final class ClaudeMonitor {
         let new = ClaudeLimits(fiveHour: Self.merge(limits?.fiveHour, update.five),
                                week: Self.merge(limits?.week, update.week))
         // Пишем, только если поменялись цифры или время сброса.
-        if new != limits { limits = new }
+        if new != limits {
+            limits = new
+            saveLimits()
+        }
         checkLimit(.fiveHour, new.fiveHour)
         checkLimit(.week, new.week)
+    }
+
+    // MARK: Последние лимиты между запусками
+
+    private static let savedLimitsKey = "claudeLimits"
+
+    /// После перезапуска Coddy показать последние известные цифры, не дожидаясь ответа Claude.
+    /// Уже сброшенное окно покажется как 0% (см. `Window.current`).
+    private func loadSavedLimits() {
+        guard let d = UserDefaults.standard.dictionary(forKey: Self.savedLimitsKey) else { return }
+        func window(_ key: String) -> ClaudeLimits.Window? {
+            guard let used = d[key] as? Int else { return nil }
+            let reset = (d[key + "Reset"] as? Double).map(Date.init(timeIntervalSince1970:))
+            return ClaudeLimits.Window(used: used, resetsAt: reset)
+        }
+        let saved = ClaudeLimits(fiveHour: window("five"), week: window("week"))
+        guard saved.fiveHour != nil || saved.week != nil else { return }
+        limits = saved
+        limitsUpdated = (d["updated"] as? Double).map(Date.init(timeIntervalSince1970:))
+        // Сохранённые цифры — точка отсчёта для предупреждений: перезапуск не звенит заново.
+        if let w = saved.fiveHour { limitAlerted[.fiveHour] = (w.resetsAt, ClaudeLimitAlert.levels.last { w.used >= $0 } ?? 0) }
+        if let w = saved.week { limitAlerted[.week] = (w.resetsAt, ClaudeLimitAlert.levels.last { w.used >= $0 } ?? 0) }
+    }
+
+    private func saveLimits() {
+        guard let limits else { return }
+        var d: [String: Any] = [:]
+        if let w = limits.fiveHour {
+            d["five"] = w.used
+            if let r = w.resetsAt { d["fiveReset"] = r.timeIntervalSince1970 }
+        }
+        if let w = limits.week {
+            d["week"] = w.used
+            if let r = w.resetsAt { d["weekReset"] = r.timeIntervalSince1970 }
+        }
+        if let u = limitsUpdated { d["updated"] = u.timeIntervalSince1970 }
+        UserDefaults.standard.set(d, forKey: Self.savedLimitsKey)
     }
 
     /// Окно перешло порог — один раз на порог в каждом окне; сразу через два — только верхний.
