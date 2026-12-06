@@ -77,6 +77,14 @@ struct NotchView: View {
                 }
                 .id(model.event)
                 .transition(.sideContent)
+            case .limit(let alert):
+                sides(width: NotchLayout.sideWidthWide) {
+                    LimitCompactLeading(alert: alert)
+                } trailing: {
+                    LimitCompactTrailing(alert: alert)
+                }
+                .id(model.event)
+                .transition(.sideContent)
             case nil:
                 EmptyView()
             }

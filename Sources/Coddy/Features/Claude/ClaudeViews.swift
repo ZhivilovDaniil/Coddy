@@ -324,3 +324,51 @@ struct ClaudeLimitsLabel: View {
         return f
     }()
 }
+
+/// Предупреждение о лимите, слева: «✳ Лимит 5ч» / «✳ Лимит нед».
+struct LimitCompactLeading: View {
+    let alert: ClaudeLimitAlert
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Image(systemName: "sparkle")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(Color.coddyOrange)
+            Text(alert.kind == .fiveHour ? "Лимит 5ч" : "Лимит нед")
+                .font(.system(size: 12, weight: .semibold, design: .rounded))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+        }
+        .fixedSize()
+    }
+}
+
+/// Предупреждение о лимите, справа: «84% · до 18:40» (рыжий от 80%, красный от 95%).
+struct LimitCompactTrailing: View {
+    let alert: ClaudeLimitAlert
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Text("\(alert.used)%")
+                .font(.system(size: 13, weight: .semibold, design: .rounded))
+                .foregroundStyle(alert.level >= 95 ? Color.batteryRed : Color.coddyOrange)
+            if let reset = resetText {
+                Text("· до \(reset)")
+                    .font(.system(size: 11, weight: .medium, design: .rounded))
+                    .foregroundStyle(.white.opacity(0.55))
+            }
+        }
+        .monospacedDigit()
+        .lineLimit(1)
+        .fixedSize()
+    }
+
+    /// 5 часов — время сброса «18:40», неделя — день «пн».
+    private var resetText: String? {
+        guard let r = alert.resetsAt, r > .now else { return nil }
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "ru_RU")
+        f.dateFormat = alert.kind == .fiveHour ? "HH:mm" : "EEEEEE"
+        return f.string(from: r).lowercased()
+    }
+}

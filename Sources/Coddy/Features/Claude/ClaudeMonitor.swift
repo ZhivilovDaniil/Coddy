@@ -34,6 +34,19 @@ struct ClaudeLimits: Equatable {
     var week: Window?
 }
 
+/// Предупреждение о лимите: окно перешло 80% или 95%.
+struct ClaudeLimitAlert: Hashable {
+    enum Kind: Hashable { case fiveHour, week }
+    static let levels = [80, 95]
+
+    let kind: Kind
+    /// Порог, который перешли: 80 или 95.
+    let level: Int
+    /// Сколько использовано сейчас.
+    let used: Int
+    let resetsAt: Date?
+}
+
 /// Одна сессия Claude Code.
 struct ClaudeSession: Identifiable, Equatable {
     enum State: Equatable {
@@ -86,6 +99,11 @@ final class ClaudeMonitor {
 
     /// Событие, которое чёлка показывает сама (вызывается уже после решения «показывать ли»).
     @ObservationIgnored var onAlert: ((ClaudeNotice) -> Void)?
+    /// Предупреждение о лимите (уже после решения «показывать ли»).
+    @ObservationIgnored var onLimitAlert: ((ClaudeLimitAlert) -> Void)?
+    /// По какому окну до какого порога уже предупредили. Первое значение окна после запуска —
+    /// точка отсчёта без предупреждения (иначе каждый перезапуск Coddy звенел бы заново).
+    @ObservationIgnored private var limitAlerted: [ClaudeLimitAlert.Kind: (resetsAt: Date?, level: Int)] = [:]
 
     @ObservationIgnored private var observer: NSObjectProtocol?
     @ObservationIgnored private var limitsObserver: NSObjectProtocol?
@@ -201,6 +219,25 @@ final class ClaudeMonitor {
                                week: Self.merge(limits?.week, update.week))
         // Пишем, только если поменялись цифры или время сброса.
         if new != limits { limits = new }
+        checkLimit(.fiveHour, new.fiveHour)
+        checkLimit(.week, new.week)
+    }
+
+    /// Окно перешло порог — один раз на порог в каждом окне; сразу через два — только верхний.
+    private func checkLimit(_ kind: ClaudeLimitAlert.Kind, _ window: ClaudeLimits.Window?) {
+        guard let window else { return }
+        let level = ClaudeLimitAlert.levels.last { window.used >= $0 } ?? 0
+        guard let seen = limitAlerted[kind] else {
+            limitAlerted[kind] = (window.resetsAt, level)  // точка отсчёта
+            return
+        }
+        // Новое окно (сброс прошёл) — считаем заново.
+        let already = seen.resetsAt == window.resetsAt ? seen.level : 0
+        limitAlerted[kind] = (window.resetsAt, max(level, already))
+        guard level > already else { return }
+        let alert = ClaudeLimitAlert(kind: kind, level: level, used: window.used, resetsAt: window.resetsAt)
+        ClaudeSound.play(limit: alert)
+        onLimitAlert?(alert)
     }
 
     private func handle(_ event: Event) {
@@ -306,14 +343,24 @@ final class ClaudeMonitor {
 /// Звуки событий Claude: системные, негромкие.
 enum ClaudeSound {
     @MainActor
+    static func play(limit: ClaudeLimitAlert) {
+        play(name: limit.level >= 95 ? "Glass" : "Pop", volume: limit.level >= 95 ? 0.6 : 0.4)
+    }
+
+    @MainActor
+    private static func play(name: String, volume: Float) {
+        guard let sound = NSSound(named: NSSound.Name(name))?.copy() as? NSSound else { return }
+        sound.volume = volume
+        sound.play()
+    }
+
+    @MainActor
     static func play(_ alert: ClaudeAlert) {
         let (name, volume): (String, Float) = switch alert {
         case .done: ("Pop", 0.35)
         case .waiting: ("Glass", 0.6)
         case .failed: ("Basso", 0.45)
         }
-        guard let sound = NSSound(named: NSSound.Name(name))?.copy() as? NSSound else { return }
-        sound.volume = volume
-        sound.play()
+        play(name: name, volume: volume)
     }
 }

@@ -25,6 +25,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         battery.onEvent = { [weak model] event in model?.show(.battery(event)) }
         battery.start()
         claude.onAlert = { [weak model] alert in model?.show(.claude(alert)) }
+        claude.onLimitAlert = { [weak model] alert in model?.show(.limit(alert)) }
         claude.start()
 
         // --battery-demo: после приветствия по очереди показать все события батареи (для проверки без кабеля).

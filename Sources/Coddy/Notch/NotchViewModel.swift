@@ -5,6 +5,7 @@ import SwiftUI
 enum NotchEvent: Hashable {
     case battery(BatteryEvent)
     case claude(ClaudeNotice)
+    case limit(ClaudeLimitAlert)
 
     /// Сколько показывать, мс.
     var duration: Int {
@@ -13,6 +14,7 @@ enum NotchEvent: Hashable {
         case .battery(.low): 4000
         case .battery: 2600
         case .claude(let n): n.alert == .done ? 3000 : 4500
+        case .limit: 4500
         }
     }
 
@@ -20,7 +22,7 @@ enum NotchEvent: Hashable {
     var sideWidth: CGFloat {
         switch self {
         case .battery: NotchLayout.sideWidth
-        case .claude: NotchLayout.sideWidthWide
+        case .claude, .limit: NotchLayout.sideWidthWide
         }
     }
 
@@ -28,7 +30,7 @@ enum NotchEvent: Hashable {
     /// разных — идут по очереди (батарея и Claude, две разные сессии Claude).
     func sameSource(as other: NotchEvent) -> Bool {
         switch (self, other) {
-        case (.battery, .battery): true
+        case (.battery, .battery), (.limit, .limit): true
         case (.claude(let a), .claude(let b)): a.session == b.session
         default: false
         }
