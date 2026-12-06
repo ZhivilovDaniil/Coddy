@@ -28,8 +28,6 @@ final class NotchViewModel {
     private(set) var lettersShown = 0
     /// Курсор печатной машинки в приветствии: виден ли сейчас (мигает).
     private(set) var caretOn = false
-    /// Карточки раскрытой панели видны (появляются чуть позже самой панели).
-    private(set) var contentShown = false
 
     private var greetTask: Task<Void, Never>?
     private var openTask: Task<Void, Never>?
@@ -41,8 +39,8 @@ final class NotchViewModel {
         self.battery = battery
     }
 
-    private let openSpring = Animation.spring(response: 0.5, dampingFraction: 0.8)
-    private let closeSpring = Animation.spring(response: 0.42, dampingFraction: 0.95)
+    private let openSpring = Animation.spring(response: 0.36, dampingFraction: 0.84)
+    private let closeSpring = Animation.spring(response: 0.3, dampingFraction: 0.95)
 
     // MARK: Приветствие
 
@@ -159,12 +157,9 @@ final class NotchViewModel {
         compactTask?.cancel()
         lettersShown = 0
         caretOn = false
+        openTask = nil
+        // Чёлка и её содержимое растут в одной анимации (см. AnyTransition.panelContent).
         withAnimation(openSpring) { mode = .open }
-        openTask = Task {
-            guard await pause(80) else { return }
-            contentShown = true
-            openTask = nil
-        }
         startIdle()
     }
 
@@ -173,7 +168,6 @@ final class NotchViewModel {
         openTask = nil
         idleTask?.cancel()
         idleTask = nil
-        contentShown = false
         showingSystem = false
         withAnimation(closeSpring) {
             mode = .closed

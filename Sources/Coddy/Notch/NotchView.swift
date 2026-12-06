@@ -22,8 +22,11 @@ struct NotchView: View {
 
             // 2. Содержимое — всегда в финальном размере, чёлка лишь «открывает» его.
             //    Так при анимации ничего не сплющивается и не прыгает.
-            content
+            //    ZStack + compositingGroup: обрезка действует и на появляющиеся/исчезающие виды,
+            //    иначе на переходах они рисуются за пределами чёлки.
+            ZStack(alignment: .top) { content }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .compositingGroup()
                 .clipShape(shape)
 
             if debug { shape.stroke(Color.red, lineWidth: 1) }
@@ -78,10 +81,10 @@ struct NotchView: View {
                 .padding(.horizontal, 22)
                 ZStack {
                     if model.showingSystem {
-                        SystemView(monitor: model.system, shown: model.contentShown)
+                        SystemView(monitor: model.system)
                             .transition(.opacity.combined(with: .scale(scale: 0.97)))
                     } else {
-                        WorkspaceView(battery: model.battery, shown: model.contentShown)
+                        WorkspaceView(battery: model.battery)
                             .transition(.opacity.combined(with: .scale(scale: 0.97)))
                     }
                 }
@@ -90,7 +93,8 @@ struct NotchView: View {
                 .padding(.bottom, 16)
             }
             .frame(width: size.width, height: size.height, alignment: .top)
-            .transition(.sideContent)
+            // Растёт той же пружиной, что и чёлка (одна анимация на всё); при закрытии гаснет сразу.
+            .transition(.panelContent)
         }
     }
 
@@ -137,14 +141,13 @@ struct QuitButton: View {
 /// Рабочее пространство в раскрытой чёлке.
 struct WorkspaceView: View {
     let battery: BatteryMonitor
-    var shown: Bool
 
     var body: some View {
         HStack(spacing: 10) {
-            WorkspaceCard(index: 0, shown: shown) {
+            WorkspaceCard {
                 BatteryCard(battery: battery)
             }
-            WorkspaceCard(index: 1, shown: shown) {
+            WorkspaceCard {
                 VStack(alignment: .leading, spacing: 6) {
                     Image(systemName: "timer")
                         .font(.system(size: 20, weight: .medium))
@@ -162,10 +165,8 @@ struct WorkspaceView: View {
     }
 }
 
-/// Карточка рабочего пространства: фон и появление по очереди.
+/// Карточка рабочего пространства: фон.
 struct WorkspaceCard<Content: View>: View {
-    let index: Int
-    var shown: Bool
     var padding: CGFloat = 14
     @ViewBuilder var content: Content
 
@@ -177,11 +178,26 @@ struct WorkspaceCard<Content: View>: View {
                 RoundedRectangle(cornerRadius: 16, style: .continuous)
                     .fill(Color.white.opacity(0.07))
             )
-            .opacity(shown ? 1 : 0)
-            .blur(radius: shown ? 0 : 6)
-            .scaleEffect(shown ? 1 : 0.94, anchor: .top)
-            .offset(y: shown ? 0 : -6)
-            .animation(.spring(response: 0.45, dampingFraction: 0.8).delay(shown ? Double(index) * 0.06 : 0), value: shown)
+    }
+}
+
+/// Рост содержимого раскрытой панели вместе с чёлкой. progress идёт 0 → 1 той же пружиной,
+/// что и размер чёлки, поэтому содержимое не может её обогнать — даже при быстром наведении.
+private struct PanelGrow: ViewModifier, Animatable {
+    var progress: Double
+
+    nonisolated var animatableData: Double {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        let p = max(0, progress)
+        content
+            .scaleEffect(x: 0.6 + 0.4 * p, y: 0.4 + 0.6 * p, anchor: .top)
+            // Первую треть пути почти не видно, к концу раскрытия — чётко.
+            .opacity(min(1, max(0, (p - 0.3) / 0.6)))
+            .blur(radius: max(0, 1 - p) * 8)
     }
 }
 
@@ -198,6 +214,14 @@ private struct BlurFade: ViewModifier {
 extension AnyTransition {
     static var blurFade: AnyTransition {
         .modifier(active: BlurFade(active: true), identity: BlurFade(active: false))
+    }
+
+    /// Содержимое раскрытой панели: растёт с чёлкой в её же анимации, при закрытии быстро гаснет.
+    static var panelContent: AnyTransition {
+        .asymmetric(
+            insertion: .modifier(active: PanelGrow(progress: 0), identity: PanelGrow(progress: 1)),
+            removal: .opacity.animation(.easeIn(duration: 0.1))
+        )
     }
 
     /// Содержимое по бокам выреза: появляется, когда чёлка уже раздвинулась, исчезает раньше, чем она сожмётся.

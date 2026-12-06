@@ -5,7 +5,6 @@ import SwiftUI
 /// перерисовалась только плитка Wi-Fi, а не весь экран.
 struct SystemView: View {
     let monitor: SystemMonitor
-    var shown: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -15,10 +14,10 @@ struct SystemView: View {
                 .lineLimit(1)
                 .padding(.horizontal, 4)
             HStack(spacing: 8) {
-                WorkspaceCard(index: 0, shown: shown, padding: 11) { CPUTile(monitor: monitor) }
-                WorkspaceCard(index: 1, shown: shown, padding: 11) { MemoryTile(monitor: monitor) }
-                WorkspaceCard(index: 2, shown: shown, padding: 11) { NetworkTile(monitor: monitor) }
-                WorkspaceCard(index: 3, shown: shown, padding: 11) { DiskTile(monitor: monitor) }
+                WorkspaceCard(padding: 11) { CPUTile(monitor: monitor) }
+                WorkspaceCard(padding: 11) { MemoryTile(monitor: monitor) }
+                WorkspaceCard(padding: 11) { NetworkTile(monitor: monitor) }
+                WorkspaceCard(padding: 11) { DiskTile(monitor: monitor) }
             }
         }
         // Считаем только пока экран на виду.
