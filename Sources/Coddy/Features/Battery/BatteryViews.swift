@@ -3,20 +3,20 @@ import SwiftUI
 extension Color {
     static let batteryGreen = Color(red: 0.20, green: 0.84, blue: 0.35)
     static let batteryRed = Color(red: 1.0, green: 0.27, blue: 0.23)
+    /// Сейчас — только для нагрева «Тепло».
     static let batteryYellow = Color(red: 1.0, green: 0.80, blue: 0.0)
 }
 
 extension BatteryMonitor {
-    /// Цвет-сигнал: зелёный — заряжается/от сети, красный — мало, жёлтый — энергосбережение, белый — обычно.
+    /// Цвет-сигнал: зелёный — заряжается/от сети, красный — мало, белый — обычно.
     var tint: Color {
         if !hasBattery { return .white }
         if isCharging || (isPluggedIn && isCharged) { return .batteryGreen }
         if !isPluggedIn && percent <= 20 { return .batteryRed }
-        if lowPowerMode { return .batteryYellow }
         return .white
     }
 
-    /// Строка состояния для карточки.
+    /// Полная строка состояния — подсказка при наведении на батарею в шапке.
     var statusText: String {
         if !hasBattery { return "Питание от сети" }
         if isPluggedIn && isCharged { return "Заряжено · от сети" }
@@ -27,6 +27,15 @@ extension BatteryMonitor {
         if isPluggedIn { return "От сети · не заряжается" }
         guard let m = minutesToEmpty else { return "От батареи · считаем…" }
         return "От батареи · ~\(Self.format(m))"
+    }
+
+    /// Короткое время для шапки: «2:40» от батареи (сколько осталось), до полной — при зарядке.
+    /// nil — показывать нечего (ещё считается, полная, от сети без зарядки).
+    var shortTime: String? {
+        if !hasBattery || isCharged { return nil }
+        let minutes = isCharging ? minutesToFull : (isPluggedIn ? nil : minutesToEmpty)
+        guard let minutes else { return nil }
+        return String(format: "%d:%02d", minutes / 60, minutes % 60)
     }
 
     static func format(_ minutes: Int) -> String {
@@ -67,44 +76,42 @@ struct BatteryGlyph: View {
     }
 }
 
-/// Карточка батареи в раскрытой панели.
-struct BatteryCard: View {
+/// Батарея в шапке раскрытой панели: значок, процент, время.
+/// `showTime: false` — короткий вариант, если слева от выреза мало места.
+struct BatteryHeaderBadge: View {
     let battery: BatteryMonitor
+    var showTime = true
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .center, spacing: 10) {
+        if battery.hasBattery {
+            HStack(spacing: 5) {
                 ZStack {
-                    BatteryGlyph(percent: battery.hasBattery ? battery.percent : 100, tint: battery.tint, width: 34)
+                    BatteryGlyph(percent: battery.percent, tint: battery.tint, width: 22)
                     if battery.isCharging {
                         Image(systemName: "bolt.fill")
-                            .font(.system(size: 10, weight: .bold))
+                            .font(.system(size: 7, weight: .heavy))
                             .foregroundStyle(.white)
-                            .shadow(color: .black.opacity(0.6), radius: 1)
-                            .offset(x: -1.5)
+                            .shadow(color: .black.opacity(0.7), radius: 0.5)
+                            .offset(x: -1)
                             .transition(.scale.combined(with: .opacity))
                     }
                 }
-                if battery.hasBattery {
-                    EcoButton(on: battery.lowPowerMode)
-                }
-                Spacer(minLength: 0)
-                if battery.hasBattery {
-                    Text("\(battery.percent)%")
-                        .font(.system(size: 26, weight: .semibold, design: .rounded))
+                Text("\(battery.percent)%")
+                    .font(.system(size: 12, weight: .semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(battery.tint == .batteryRed ? Color.batteryRed : .white)
+                    .contentTransition(.numericText(value: Double(battery.percent)))
+                if showTime, let time = battery.shortTime {
+                    Text(time)
+                        .font(.system(size: 12, weight: .medium))
                         .monospacedDigit()
-                        .foregroundStyle(.white)
-                        .contentTransition(.numericText(value: Double(battery.percent)))
+                        .foregroundStyle(Color.white.opacity(0.5))
                 }
             }
-            Spacer(minLength: 0)
-            Text(battery.statusText)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(battery.tint == .white ? Color.white.opacity(0.55) : battery.tint.opacity(0.9))
-                .lineLimit(1)
-                .minimumScaleFactor(0.85)
+            .fixedSize()
+            .help(battery.statusText)
+            .animation(.spring(response: 0.4, dampingFraction: 0.85), value: battery.isCharging)
         }
-        .animation(.spring(response: 0.4, dampingFraction: 0.85), value: battery.isCharging)
     }
 }
 
@@ -114,19 +121,6 @@ struct BatteryCompactLeading: View {
     let battery: BatteryMonitor
 
     var body: some View {
-        if case .lowPower(let on) = event {
-            HStack(spacing: 4) {
-                Image(systemName: on ? "leaf.fill" : "leaf")
-                Text("Эко")
-            }
-            .font(.system(size: 13, weight: .semibold, design: .rounded))
-            .foregroundStyle(on ? Color.batteryYellow : .white)
-        } else {
-            batteryBody
-        }
-    }
-
-    private var batteryBody: some View {
         HStack(spacing: 5) {
             if event == .pluggedIn {
                 Image(systemName: "bolt.fill")
@@ -141,8 +135,7 @@ struct BatteryCompactLeading: View {
         switch event {
         case .pluggedIn, .full: .batteryGreen
         case .low: .batteryRed
-        case .unplugged: battery.lowPowerMode ? .batteryYellow : .white
-        case .lowPower(let on): on ? .batteryYellow : .white
+        case .unplugged: .white
         }
     }
 }
@@ -153,9 +146,7 @@ struct BatteryCompactTrailing: View {
 
     var body: some View {
         Group {
-            if case .lowPower(let on) = event {
-                Text(on ? "Вкл" : "Выкл")
-            } else if event == .full {
+            if event == .full {
                 Text("Заряжено")
             } else {
                 Text("\(battery.percent)%").monospacedDigit()
@@ -170,38 +161,6 @@ struct BatteryCompactTrailing: View {
         case .pluggedIn, .full: .batteryGreen
         case .low: .batteryRed
         case .unplugged: .white
-        case .lowPower(let on): on ? .batteryYellow : .white
         }
-    }
-}
-
-/// Кнопка энергорежима в карточке батареи: листик, жёлтый — когда включён.
-struct EcoButton: View {
-    var on: Bool
-
-    var body: some View {
-        Button {
-            PowerMode.toggle()
-        } label: {
-            Image(systemName: on ? "leaf.fill" : "leaf")
-                .font(.system(size: 11, weight: .semibold))
-                .frame(width: 24, height: 24)
-                .contentShape(Circle())
-        }
-        .buttonStyle(EcoButtonStyle(on: on))
-        .help(on ? "Выключить энергосбережение" : "Включить энергосбережение")
-    }
-}
-
-private struct EcoButtonStyle: ButtonStyle {
-    var on: Bool
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .foregroundStyle(on ? Color.black : Color.white.opacity(0.7))
-            .background(Circle().fill(on ? Color.batteryYellow : Color.white.opacity(configuration.isPressed ? 0.2 : 0.1)))
-            .scaleEffect(configuration.isPressed ? 0.88 : 1)
-            .animation(.spring(response: 0.25, dampingFraction: 0.7), value: configuration.isPressed)
-            .animation(.spring(response: 0.35, dampingFraction: 0.8), value: on)
     }
 }

@@ -31,7 +31,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // --battery-demo: после приветствия по очереди показать все события батареи (для проверки без кабеля).
         if CommandLine.arguments.contains("--battery-demo") {
             Task {
-                for event in [BatteryEvent.pluggedIn, .full, .unplugged, .low(20), .lowPower(true), .lowPower(false)] {
+                for event in [BatteryEvent.pluggedIn, .full, .unplugged, .low(20)] {
                     try? await Task.sleep(for: .seconds(5))
                     model.show(.battery(event))
                 }

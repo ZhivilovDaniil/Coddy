@@ -50,13 +50,16 @@ final class ThermalMonitor {
 /// Градусник в шапке панели: иконка и состояние нагрева.
 struct ThermalBadge: View {
     let thermal: ThermalMonitor
+    var showTitle = true
 
     var body: some View {
         HStack(spacing: 4) {
             Image(systemName: thermal.symbol)
                 .font(.system(size: 12, weight: .semibold))
-            Text(thermal.title)
-                .font(.system(size: 12, weight: .medium))
+            if showTitle {
+                Text(thermal.title)
+                    .font(.system(size: 12, weight: .medium))
+            }
         }
         .foregroundStyle(thermal.tint)
         .help("Нагрев Мака")

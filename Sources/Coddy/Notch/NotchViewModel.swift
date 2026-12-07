@@ -49,8 +49,11 @@ final class NotchViewModel {
     let claude: ClaudeMonitor
     let system = SystemMonitor()
     let thermal = ThermalMonitor()
+    let pocket = PocketStore()
     /// В панели открыт мониторинг системы вместо виджетов.
     private(set) var showingSystem = false
+    /// Над чёлкой держат файлы — карман подсвечен.
+    private(set) var fileDragOver = false
 
     private(set) var mode: Mode = .closed
     /// Панель не закрывается сама (только для проверки: флаг запуска --open).
@@ -122,6 +125,32 @@ final class NotchViewModel {
     /// Переключить панель: виджеты ⇄ мониторинг системы.
     func toggleSystem() {
         withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { showingSystem.toggle() }
+    }
+
+    // MARK: Карман
+
+    /// Над чёлкой появились файлы: сразу раскрыться на рабочем пространстве и подсветить карман.
+    func fileDragEntered() {
+        closeTask?.cancel()
+        closeTask = nil
+        if mode != .open { open() }
+        if showingSystem { toggleSystem() }
+        if !fileDragOver { fileDragOver = true }
+    }
+
+    func fileDragExited() {
+        if fileDragOver { fileDragOver = false }
+    }
+
+    func dropFiles(_ urls: [URL]) {
+        fileDragExited()
+        pocket.add(urls)
+    }
+
+    /// Файл потащили из кармана наружу: свернуться, чтобы бросить можно было и под чёлку.
+    func pocketDragStarted() {
+        guard !pinnedOpen else { return }
+        close()
     }
 
     // MARK: События
@@ -226,6 +255,8 @@ final class NotchViewModel {
         idleTask?.cancel()
         idleTask = nil
         showingSystem = false
+        fileDragOver = false
+        pocket.endHover()
         withAnimation(closeSpring) {
             mode = .closed
             look = 0

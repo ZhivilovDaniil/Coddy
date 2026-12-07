@@ -8,7 +8,6 @@ enum BatteryEvent: Hashable {
     case unplugged
     case low(Int)   // 20 или 10
     case full
-    case lowPower(Bool)  // энергорежим включили / выключили
 }
 
 /// Следит за батареей через IOKit. Обновляется по событиям системы, без опроса.
@@ -29,9 +28,6 @@ final class BatteryMonitor {
     private(set) var minutesToFull: Int?
     /// Минут до разрядки (nil — ещё считается).
     private(set) var minutesToEmpty: Int?
-    /// Включён режим энергосбережения.
-    private(set) var lowPowerMode = false
-
     /// Вызывается, когда случилось событие для показа в чёлке.
     var onEvent: ((BatteryEvent) -> Void)?
 
@@ -52,26 +48,10 @@ final class BatteryMonitor {
             CFRunLoopAddSource(CFRunLoopGetMain(), source, .defaultMode)
             runLoopSource = source
         }
-
-        // Энергорежим включили/выключили (в Пункте управления, Настройках или через Coddy).
-        NotificationCenter.default.addObserver(
-            forName: .NSProcessInfoPowerStateDidChange, object: nil, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.lowPowerChanged() }
-        }
-    }
-
-    private func lowPowerChanged() {
-        let now = ProcessInfo.processInfo.isLowPowerModeEnabled
-        guard now != lowPowerMode else { return }
-        lowPowerMode = now
-        onEvent?(.lowPower(now))
     }
 
     /// Перечитывает состояние; при изменениях сообщает о событиях.
     func refresh(emitEvents: Bool) {
-        lowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled
-
         guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
               let list = IOPSCopyPowerSourcesList(info)?.takeRetainedValue() as? [CFTypeRef],
               let battery = list.lazy.compactMap({ source -> [String: Any]? in

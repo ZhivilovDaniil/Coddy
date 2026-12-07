@@ -34,6 +34,8 @@ struct NotchView: View {
         }
         .frame(width: size.width + 2 * ear, height: size.height)
         .contentShape(shape)
+        // Файлы можно бросить на всю чёлку: она раскроется и положит их в карман.
+        .onDrop(of: [.fileURL], delegate: PocketDropDelegate(model: model))
         .contextMenu {
             Button("О Coddy") {
                 NSApp.activate()
@@ -98,13 +100,14 @@ struct NotchView: View {
                         QuitButton()
                     }
                 }
-                .padding(.horizontal, 22)
+                .padding(.horizontal, NotchLayout.headerInset)
                 ZStack {
                     if model.showingSystem {
                         SystemView(monitor: model.system)
                             .transition(.opacity.combined(with: .scale(scale: 0.97)))
                     } else {
-                        WorkspaceView(battery: model.battery, claude: model.claude)
+                        WorkspaceView(pocket: model.pocket, claude: model.claude, dropTarget: model.fileDragOver,
+                                      onPocketDragOut: { model.pocketDragStarted() })
                             .transition(.opacity.combined(with: .scale(scale: 0.97)))
                     }
                 }
@@ -131,15 +134,36 @@ struct NotchView: View {
         .frame(height: notchSize.height)
     }
 
-    /// Верхняя строка на уровне выреза: глаза слева, справа — переданное (по центру — сам вырез).
+    /// Верхняя строка на уровне выреза: слева глаза, нагрев и батарея, справа — переданное
+    /// (по центру — сам вырез). Левая часть строго в своей зоне: не влезает — убираем слово
+    /// у градусника, потом время батареи, но под вырез не заходим.
     private func header<Trailing: View>(@ViewBuilder trailing: () -> Trailing) -> some View {
-        HStack(spacing: 12) {
-            CoddyEyes(height: 12, blink: model.blink, look: model.look)
-            ThermalBadge(thermal: model.thermal)
-            Spacer(minLength: notchSize.width)
-            trailing()
+        let inner = NotchLayout.bodySize(.open, notch: notchSize).width - 2 * NotchLayout.headerInset
+        let side = (inner - notchSize.width) / 2
+        return HStack(spacing: 0) {
+            ViewThatFits(in: .horizontal) {
+                headerLeading(thermalTitle: true, batteryTime: true)
+                headerLeading(thermalTitle: false, batteryTime: true)
+                headerLeading(thermalTitle: false, batteryTime: false)
+            }
+            .frame(width: side, alignment: .leading)
+            Color.clear.frame(width: notchSize.width)
+            HStack(spacing: 0) {
+                Spacer(minLength: 0)
+                trailing()
+            }
+            .frame(width: side)
         }
         .frame(height: notchSize.height)
+    }
+
+    private func headerLeading(thermalTitle: Bool, batteryTime: Bool) -> some View {
+        HStack(spacing: 10) {
+            CoddyEyes(height: 12, blink: model.blink, look: model.look)
+            ThermalBadge(thermal: model.thermal, showTitle: thermalTitle)
+            BatteryHeaderBadge(battery: model.battery, showTime: batteryTime)
+        }
+        .fixedSize()
     }
 }
 
@@ -161,13 +185,15 @@ struct QuitButton: View {
 
 /// Рабочее пространство в раскрытой чёлке.
 struct WorkspaceView: View {
-    let battery: BatteryMonitor
+    let pocket: PocketStore
     let claude: ClaudeMonitor
+    var dropTarget = false
+    var onPocketDragOut: () -> Void = {}
 
     var body: some View {
         HStack(spacing: 10) {
-            WorkspaceCard {
-                BatteryCard(battery: battery)
+            WorkspaceCard(highlight: dropTarget) {
+                PocketCard(pocket: pocket, dropTarget: dropTarget, onDragOut: onPocketDragOut)
             }
             WorkspaceCard {
                 ClaudeCard(monitor: claude)
@@ -179,16 +205,18 @@ struct WorkspaceView: View {
 /// Карточка рабочего пространства: фон.
 struct WorkspaceCard<Content: View>: View {
     var padding: CGFloat = 14
+    /// Рыжая рамка: сюда можно бросить файлы.
+    var highlight = false
     @ViewBuilder var content: Content
 
     var body: some View {
+        let card = RoundedRectangle(cornerRadius: 16, style: .continuous)
         content
             .padding(padding)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(Color.white.opacity(0.07))
-            )
+            .background(card.fill(highlight ? Color.coddyOrange.opacity(0.14) : Color.white.opacity(0.07)))
+            .overlay(card.strokeBorder(Color.coddyOrange.opacity(highlight ? 0.9 : 0), lineWidth: 1.5))
+            .animation(.easeOut(duration: 0.15), value: highlight)
     }
 }
 

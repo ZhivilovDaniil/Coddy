@@ -2,7 +2,7 @@
 
 Проект ведёт один разработчик. Агент — его напарник: пишет код, проверяет и ведёт документацию.
 
-Coddy — «умная чёлка» для MacBook: чёрный остров вокруг выреза экрана, который раскрывается и показывает полезное (сейчас — батарея, мониторинг и статус Claude Code; видение и порядок версий — в [docs/idea.md](docs/idea.md)).
+Coddy — «умная чёлка» для MacBook: чёрный остров вокруг выреза экрана, который раскрывается и показывает полезное (сейчас — батарея, мониторинг, статус Claude Code и карман для файлов; видение и порядок версий — в [docs/idea.md](docs/idea.md)).
 
 ## Как со мной работать (обязательно)
 
@@ -24,7 +24,7 @@ Coddy — «умная чёлка» для MacBook: чёрный остров в
 - Язык: **Swift 6**, интерфейс **SwiftUI**, окно и системные вещи — **AppKit** (`NSPanel`, `NSScreen`), батарея — **IOKit** (`IOPowerSources`).
 - Сборка: **Swift Package Manager без Xcode** (хватает Command Line Tools). Минимальная macOS: 14.
 - Приложение-агент: без иконки в Dock (`LSUIElement`), выход через меню по правому клику.
-- Хранение данных: нет (v0.1). Позже — `UserDefaults`.
+- Хранение данных: `UserDefaults` (лимиты Claude, карман). Без баз данных и файлов.
 - **Без Xcode не работают SwiftUI-макросы `@State`/`@StateObject`** (нет плагина в Command Line Tools). Состояние держим в `@Observable`-моделях и передаём во вьюхи параметрами.
 - Внешние зависимости: нет. Новая библиотека — только с причиной в `docs/decisions.md`.
 
@@ -35,7 +35,7 @@ Coddy — «умная чёлка» для MacBook: чёрный остров в
 | Собрать и запустить | `./scripts/run.sh` (закрывает старый Coddy, собирает, открывает новый) |
 | Установить в /Applications (запуск без агента) | `./scripts/install.sh` |
 | Остановить | `pkill -x Coddy` |
-| Проверка без мыши/кабеля | `open build/Coddy.app --args --open` (панель открыта), `--battery-demo` (все события батареи и энергорежима по очереди), `--claude-demo` (события Claude + очередь с батареей), `--debug` (красная рамка) |
+| Проверка без мыши/кабеля | `open build/Coddy.app --args --open` (панель открыта), `--battery-demo` (все события батареи по очереди), `--claude-demo` (события Claude + очередь с батареей), `--debug` (красная рамка) |
 | Подключить / отключить Claude Code | `./scripts/install-claude-hooks.sh` / `--remove` (нужен Coddy в /Applications) |
 | Событие Claude руками | `printf '{"hook_event_name":"Stop","session_id":"t","cwd":"/x/proj"}' \| build/Coddy.app/Contents/MacOS/coddy-event claude` |
 

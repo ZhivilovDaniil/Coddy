@@ -15,6 +15,8 @@ enum NotchLayout {
     static let sideWidthWide: CGFloat = 120
     /// Раскрытая панель (без ушек).
     static let openSize = CGSize(width: 520, height: 206)
+    /// Отступ шапки раскрытой панели от левого и правого края.
+    static let headerInset: CGFloat = 22
     /// Запас в окне под тень раскрытой панели.
     static let shadowMargin: CGFloat = 30
 
