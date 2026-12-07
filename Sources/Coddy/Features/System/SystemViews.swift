@@ -203,23 +203,6 @@ struct LoadBar: View {
     }
 }
 
-/// Кнопка мониторинга в шапке панели, рядом с ⏻.
-struct SystemButton: View {
-    var active: Bool
-    var action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            Image(systemName: "gauge.with.dots.needle.33percent")
-                .font(.system(size: 12, weight: .semibold))
-                .frame(width: 26, height: 26)
-                .contentShape(Circle())
-        }
-        .buttonStyle(HeaderButtonStyle(active: active))
-        .help(active ? "Назад к виджетам" : "Мониторинг системы")
-    }
-}
-
 /// Круглая кнопка шапки: активная — белая заливка.
 struct HeaderButtonStyle: ButtonStyle {
     var active = false

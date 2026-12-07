@@ -18,7 +18,12 @@ cp "$BINDIR/coddy-event" "$APP/Contents/MacOS/coddy-event"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 
-# Сначала вложенная программа, потом всё приложение (иначе подпись приложения не проходит).
+# Модуль «Сейчас играет» для Яндекс Музыки (R-007): грузится внутрь /usr/bin/perl, обе архитектуры.
+clang -dynamiclib -fobjc-arc -arch arm64 -arch x86_64 -mmacosx-version-min=14.0 -framework Foundation \
+    Sources/NowPlayingAdapter/adapter.m -o "$APP/Contents/Resources/CoddyNowPlaying.dylib"
+
+# Сначала вложенные программы, потом всё приложение (иначе подпись приложения не проходит).
 codesign --force --sign - "$APP/Contents/MacOS/coddy-event" >/dev/null
+codesign --force --sign - "$APP/Contents/Resources/CoddyNowPlaying.dylib" >/dev/null
 codesign --force --sign - "$APP" >/dev/null
 echo "Готово: $APP"

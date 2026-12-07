@@ -97,6 +97,13 @@ final class PocketStore {
         tileFrames[id] = frame
     }
 
+    /// Под курсором ряд значков, который сам листается вбок (файлов больше, чем влезает):
+    /// там свайп листает карман, а не страницы.
+    func scrollsHorizontally(at point: CGPoint) -> Bool {
+        guard items.count > PocketCard.visibleTiles, let first = tileFrames.values.first else { return false }
+        return tileFrames.values.reduce(first) { $0.union($1) }.contains(point)
+    }
+
     /// Курсор сдвинулся (точка в окне; nil — ушёл из панели). Крестик — на значке под курсором.
     /// Своё слежение, потому что неактивной панели macOS события наведения шлёт ненадёжно.
     func pointerMoved(to point: CGPoint?) {

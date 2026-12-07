@@ -87,6 +87,14 @@ struct NotchView: View {
                 }
                 .id(model.event)
                 .transition(.sideContent)
+            case .music(let track):
+                sides(width: NotchLayout.sideWidthWide) {
+                    MusicCompactLeading(artwork: model.music.artwork)
+                } trailing: {
+                    MusicCompactTrailing(track: track)
+                }
+                .id(model.event)
+                .transition(.sideContent)
             case nil:
                 EmptyView()
             }
@@ -95,20 +103,26 @@ struct NotchView: View {
             let size = NotchLayout.bodySize(.open, notch: notchSize)
             VStack(spacing: 0) {
                 header {
-                    HStack(spacing: 8) {
-                        SystemButton(active: model.showingSystem) { model.toggleSystem() }
+                    HStack(spacing: 10) {
+                        PageDots(page: model.page) { model.setPage($0) }
                         QuitButton()
                     }
                 }
                 .padding(.horizontal, NotchLayout.headerInset)
+                // Карусель: на экране только текущая страница (мониторинг и прогресс музыки
+                // работают, только пока их видно), соседняя приезжает сбоку.
                 ZStack {
-                    if model.showingSystem {
-                        SystemView(monitor: model.system)
-                            .transition(.opacity.combined(with: .scale(scale: 0.97)))
-                    } else {
+                    switch model.page {
+                    case .work:
                         WorkspaceView(pocket: model.pocket, claude: model.claude, dropTarget: model.fileDragOver,
                                       onPocketDragOut: { model.pocketDragStarted() })
-                            .transition(.opacity.combined(with: .scale(scale: 0.97)))
+                            .transition(pageTransition)
+                    case .music:
+                        MusicPage(music: model.music)
+                            .transition(pageTransition)
+                    case .system:
+                        SystemView(monitor: model.system)
+                            .transition(pageTransition)
                     }
                 }
                 .padding(.horizontal, 16)
@@ -119,6 +133,15 @@ struct NotchView: View {
             // Растёт той же пружиной, что и чёлка (одна анимация на всё); при закрытии гаснет сразу.
             .transition(.panelContent)
         }
+    }
+
+    /// Новая страница приезжает с той стороны, куда листают, старая уезжает в другую.
+    private var pageTransition: AnyTransition {
+        let forward = model.pageDirection > 0
+        return .asymmetric(
+            insertion: .move(edge: forward ? .trailing : .leading).combined(with: .opacity),
+            removal: .move(edge: forward ? .leading : .trailing).combined(with: .opacity)
+        )
     }
 
     /// Компактная раскладка: левая зона | место под вырезом | правая зона.
@@ -164,6 +187,39 @@ struct NotchView: View {
             BatteryHeaderBadge(battery: model.battery, showTime: batteryTime)
         }
         .fixedSize()
+    }
+}
+
+/// Точки страниц карусели в шапке: текущая — белая; клик — перейти.
+struct PageDots: View {
+    let page: NotchViewModel.Page
+    var select: (NotchViewModel.Page) -> Void
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(NotchViewModel.Page.allCases, id: \.self) { p in
+                Button { select(p) } label: {
+                    Circle()
+                        .fill(Color.white.opacity(p == page ? 0.95 : 0.3))
+                        .frame(width: 6, height: 6)
+                        .frame(width: 14, height: 26)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(p.title)
+            }
+        }
+        .animation(.easeOut(duration: 0.2), value: page)
+    }
+}
+
+extension NotchViewModel.Page {
+    var title: String {
+        switch self {
+        case .work: "Карман и Claude"
+        case .music: "Музыка"
+        case .system: "Мониторинг"
+        }
     }
 }
 

@@ -29,6 +29,7 @@ final class NotchPanel: NSPanel {
         hidesOnDeactivate = false
         ignoresMouseEvents = true
         startMouseTracking()
+        startSwipeTracking()
     }
 
     override var canBecomeKey: Bool { false }
@@ -66,6 +67,58 @@ final class NotchPanel: NSPanel {
         }) {
             monitors.append(local)
         }
+    }
+
+    // MARK: Свайп по страницам
+
+    /// Свайп двумя пальцами по раскрытой чёлке листает страницы. Жесты SwiftUI в неактивной
+    /// панели не работают, а прокрутку macOS присылает окну под курсором — её и ловим.
+    private var swipeX: CGFloat = 0
+    private var swipeY: CGFloat = 0
+    private var swipeDone = false
+    private var lastWheelTurn = Date.distantPast
+    static let swipeThreshold: CGFloat = 36
+
+    private func startSwipeTracking() {
+        if let local = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel, handler: { [weak self] event in
+            let handled = MainActor.assumeIsolated { self?.handleScroll(event) ?? false }
+            return handled ? nil : event
+        }) {
+            monitors.append(local)
+        }
+    }
+
+    /// true — событие наше (перелистнули или листаем), дальше его не отдаём.
+    private func handleScroll(_ event: NSEvent) -> Bool {
+        guard event.window === self, model.mode == .open, let content = contentView else { return false }
+        // Инерция после свайпа — не новый свайп.
+        if event.momentumPhase != [] { return swipeDone }
+        let p = convertPoint(fromScreen: NSEvent.mouseLocation)
+        if model.page == .work,
+           model.pocket.scrollsHorizontally(at: CGPoint(x: p.x, y: content.bounds.height - p.y)) {
+            return false
+        }
+        if event.phase == [] {
+            // Колесо мыши (без фаз): горизонтальная прокрутка, не чаще раза в 0,4 с.
+            let dx = event.scrollingDeltaX
+            guard abs(dx) > 2, abs(dx) > abs(event.scrollingDeltaY),
+                  Date().timeIntervalSince(lastWheelTurn) > 0.4 else { return false }
+            lastWheelTurn = Date()
+            return model.turnPage(dx < 0 ? 1 : -1)
+        }
+        if event.phase.contains(.began) {
+            swipeX = 0
+            swipeY = 0
+            swipeDone = false
+        }
+        swipeX += event.scrollingDeltaX
+        swipeY += event.scrollingDeltaY
+        if !swipeDone, abs(swipeX) > Self.swipeThreshold, abs(swipeX) > abs(swipeY) * 1.2 {
+            // Пальцы влево (содержимое едет влево) — следующая страница.
+            swipeDone = true
+            model.turnPage(swipeX < 0 ? 1 : -1)
+        }
+        return swipeDone || abs(swipeX) > abs(swipeY)
     }
 
     private var pollTimer: Timer?

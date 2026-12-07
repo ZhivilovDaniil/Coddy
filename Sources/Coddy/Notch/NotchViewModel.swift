@@ -6,6 +6,7 @@ enum NotchEvent: Hashable {
     case battery(BatteryEvent)
     case claude(ClaudeNotice)
     case limit(ClaudeLimitAlert)
+    case music(MusicTrack)
 
     /// Сколько показывать, мс.
     var duration: Int {
@@ -15,6 +16,7 @@ enum NotchEvent: Hashable {
         case .battery: 2600
         case .claude(let n): n.alert == .done ? 3000 : 4500
         case .limit: 4500
+        case .music: 3000
         }
     }
 
@@ -22,7 +24,7 @@ enum NotchEvent: Hashable {
     var sideWidth: CGFloat {
         switch self {
         case .battery: NotchLayout.sideWidth
-        case .claude, .limit: NotchLayout.sideWidthWide
+        case .claude, .limit, .music: NotchLayout.sideWidthWide
         }
     }
 
@@ -30,7 +32,7 @@ enum NotchEvent: Hashable {
     /// разных — идут по очереди (батарея и Claude, две разные сессии Claude).
     func sameSource(as other: NotchEvent) -> Bool {
         switch (self, other) {
-        case (.battery, .battery), (.limit, .limit): true
+        case (.battery, .battery), (.limit, .limit), (.music, .music): true
         case (.claude(let a), .claude(let b)): a.session == b.session
         default: false
         }
@@ -50,8 +52,12 @@ final class NotchViewModel {
     let system = SystemMonitor()
     let thermal = ThermalMonitor()
     let pocket = PocketStore()
-    /// В панели открыт мониторинг системы вместо виджетов.
-    private(set) var showingSystem = false
+    let music = NowPlayingClient()
+    /// Страницы карусели в раскрытой чёлке (листаются свайпом).
+    enum Page: Int, CaseIterable { case work, music, system }
+    private(set) var page: Page = .work
+    /// Куда листали последний раз: 1 — вперёд (новая страница приезжает справа), -1 — назад.
+    private(set) var pageDirection = 1
     /// Над чёлкой держат файлы — карман подсвечен.
     private(set) var fileDragOver = false
 
@@ -122,9 +128,21 @@ final class NotchViewModel {
         }
     }
 
-    /// Переключить панель: виджеты ⇄ мониторинг системы.
-    func toggleSystem() {
-        withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { showingSystem.toggle() }
+    // MARK: Карусель
+
+    func setPage(_ newPage: Page) {
+        guard newPage != page else { return }
+        pageDirection = newPage.rawValue > page.rawValue ? 1 : -1
+        withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) { page = newPage }
+    }
+
+    /// Свайп: +1 — следующая страница, -1 — предыдущая (у краёв ничего не делает).
+    /// Возвращает, перелистнули ли.
+    @discardableResult
+    func turnPage(_ delta: Int) -> Bool {
+        guard mode == .open, let target = Page(rawValue: page.rawValue + delta) else { return false }
+        setPage(target)
+        return true
     }
 
     // MARK: Карман
@@ -134,7 +152,7 @@ final class NotchViewModel {
         closeTask?.cancel()
         closeTask = nil
         if mode != .open { open() }
-        if showingSystem { toggleSystem() }
+        setPage(.work)
         if !fileDragOver { fileDragOver = true }
     }
 
@@ -254,7 +272,7 @@ final class NotchViewModel {
         openTask = nil
         idleTask?.cancel()
         idleTask = nil
-        showingSystem = false
+        page = .work
         fileDragOver = false
         pocket.endHover()
         withAnimation(closeSpring) {

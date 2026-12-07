@@ -27,6 +27,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         claude.onAlert = { [weak model] alert in model?.show(.claude(alert)) }
         claude.onLimitAlert = { [weak model] alert in model?.show(.limit(alert)) }
         claude.start()
+        model.music.onTrackChange = { [weak model] track in model?.show(.music(track)) }
+        model.music.start()
 
         // --battery-demo: после приветствия по очереди показать все события батареи (для проверки без кабеля).
         if CommandLine.arguments.contains("--battery-demo") {
@@ -65,7 +67,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 model.pinnedOpen = true
                 model.open()
                 // --system: сразу показать мониторинг системы.
-                if CommandLine.arguments.contains("--system") { model.toggleSystem() }
+                if CommandLine.arguments.contains("--system") { model.setPage(.system) }
+                if CommandLine.arguments.contains("--music") { model.setPage(.music) }
             }
         }
 
