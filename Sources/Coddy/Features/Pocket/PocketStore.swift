@@ -22,6 +22,11 @@ final class PocketStore {
     private(set) var items: [PocketItem] = []
     /// Файл под курсором (показываем крестик). Не сохраняется.
     private(set) var hovered: UUID?
+    /// Выбранные файлы (синяя галочка): тащатся все вместе. Не сохраняется.
+    private(set) var selected: Set<UUID> = []
+    /// Рамка выделения, пока её тянут (координаты окна).
+    private(set) var marquee: CGRect?
+    @ObservationIgnored private var marqueeStart: CGPoint?
     /// Миниатюры Quick Look, делаются один раз за запуск.
     private(set) var thumbnails: [UUID: NSImage] = [:]
     @ObservationIgnored private var thumbnailsRequested: Set<UUID> = []
@@ -70,6 +75,7 @@ final class PocketStore {
         items.removeAll { $0.id == item.id }
         thumbnails[item.id] = nil
         tileFrames[item.id] = nil
+        selected.remove(item.id)
         if hovered == item.id { hovered = nil }
         save()
     }
@@ -79,6 +85,7 @@ final class PocketStore {
         items = []
         thumbnails = [:]
         tileFrames = [:]
+        selected = []
         hovered = nil
         save()
     }
@@ -95,6 +102,58 @@ final class PocketStore {
     func pointerMoved(to point: CGPoint?) {
         let id = point.flatMap { p in tileFrames.first { $0.value.contains(p) }?.key }
         if hovered != id { hovered = id }
+    }
+
+    // MARK: Выбор
+
+    /// Клик по значку: выбрать / снять выбор. Удалённый файл не выбирается.
+    func toggleSelection(_ item: PocketItem) {
+        if selected.contains(item.id) {
+            selected.remove(item.id)
+        } else if url(for: item) != nil {
+            selected.insert(item.id)
+        }
+    }
+
+    func selectAll() {
+        let all = Set(items.filter { url(for: $0) != nil }.map(\.id))
+        if selected != all { selected = all }
+    }
+
+    func clearSelection() {
+        if !selected.isEmpty { selected = [] }
+    }
+
+    /// Что тащить, если потянули этот значок: выбранный — все выбранные (в порядке кармана), иначе — его один.
+    func dragURLs(from item: PocketItem) -> [URL] {
+        if selected.contains(item.id) {
+            return items.filter { selected.contains($0.id) }.compactMap { url(for: $0) }
+        }
+        return url(for: item).map { [$0] } ?? []
+    }
+
+    /// Картинка, которая едет за курсором: миниатюра, если есть, иначе значок файла.
+    func dragImage(for url: URL) -> NSImage {
+        if let item = items.first(where: { self.url(for: $0) == url }), let image = thumbnails[item.id] {
+            return image
+        }
+        return NSWorkspace.shared.icon(forFile: url.path)
+    }
+
+    /// Рамка выделения: тянут мышью по пустому месту кармана. Выбраны файлы, которых касается рамка.
+    func marqueeChanged(from start: CGPoint, to point: CGPoint) {
+        if marqueeStart == nil { marqueeStart = start }
+        let rect = CGRect(x: min(start.x, point.x), y: min(start.y, point.y),
+                          width: abs(point.x - start.x), height: abs(point.y - start.y))
+        marquee = rect
+        let ids = Set(tileFrames.filter { $0.value.intersects(rect) }.map(\.key))
+            .filter { id in items.first { $0.id == id }.map { url(for: $0) != nil } ?? false }
+        if ids != selected { selected = ids }
+    }
+
+    func marqueeEnded() {
+        marqueeStart = nil
+        if marquee != nil { marquee = nil }
     }
 
     /// Панель закрылась — крестик ни на одном значке не висит.

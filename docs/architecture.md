@@ -31,7 +31,8 @@ Claude Code ─ хуки (async) ─▶ coddy-event ─ DistributedNotificationC
 | Батарея | `Features/Battery/BatteryMonitor.swift` | IOKit `IOPowerSources`: процент, кабель, зарядка, время; обновление по событиям системы (`IOPSNotificationCreateRunLoopSource`), события для чёлки: кабель, 20%, 10%, 100% |
 | | `Features/Battery/BatteryViews.swift` | значок батареи, батарея в шапке панели (процент + время, полная строка — подсказкой), компактный вид события, цвета-сигналы |
 | Карман | `Features/Pocket/PocketStore.swift` | файлы кармана: закладки на оригиналы (не копии), до 50, `UserDefaults` (`pocketItems`); миниатюры Quick Look один раз (картинки, PDF, видео); значок под курсором — по точке от `NotchPanel` |
-| | `Features/Pocket/PocketViews.swift` | карточка, значки (крестик, правый клик), вытаскивание копией (`onDrag`, чёлка сворачивается), приём файлов на всю чёлку (`PocketDropDelegate`, список — из `NSPasteboard(name: .drag)`) |
+| | `Features/Pocket/PocketViews.swift` | карточка («Выбрано N», «Все», ✕), значки (синяя галочка выбора, крестик), рамка выделения, приём файлов на всю чёлку (`PocketDropDelegate`, список — из `NSPasteboard(name: .drag)`) |
+| | `Features/Pocket/PocketDrag.swift` | мышь на AppKit (жесты SwiftUI в неактивной панели не работают): значок — клик-выбор, перетаскивание всех выбранных (`NSDraggingSession`, наружу только копия, чёлка сворачивается), правый клик; подложка — рамка выделения и клик «снять выбор» |
 | Мониторинг | `Features/System/SystemMonitor.swift` | процессор (`host_processor_info`) и самый прожорливый процесс (`proc_pid_rusage`), давление памяти (`kern.memorystatus_vm_pressure_level`), сеть (`net.link.generic.ifdata` — точные 64-битные счётчики, как у netstat), диск, строка о Маке (IORegistry `product-name`); только пока открыт экран мониторинга; один такт в секунду, процессы и пинг — каждый 3-й, диск — каждый 10-й; процессор и сеть — честное среднее за последние 3 с (скользящее окно); наружу отдаёт уже готовые строки и пишет их, только если видимое значение изменилось |
 | | `Features/System/NetworkQuality.swift` | качество подключения: сигнал Wi-Fi **событием** от macOS (`CWEventDelegate`), полный снимок только при открытии и смене сети; адрес роутера (таблица маршрутов); ICMP-пинг роутера без прав администратора раз в 3 с; оценка |
 | | `Features/System/ThermalMonitor.swift` | нагрев (`ProcessInfo.thermalState`, по событию) + градусник в шапке |
@@ -57,7 +58,7 @@ Claude Code ─ хуки (async) ─▶ coddy-event ─ DistributedNotificationC
 
 ## Данные, сеть, секреты
 
-`UserDefaults`: последние лимиты Claude (`claudeLimits`), карман (`pocketItems` — закладки на файлы и имена). Сети и секретов нет.
+`UserDefaults`: последние лимиты Claude (`claudeLimits`), карман (`pocketItems` — закладки на файлы и имена; выбор не сохраняется). Сети и секретов нет.
 
 ## Где работает
 
