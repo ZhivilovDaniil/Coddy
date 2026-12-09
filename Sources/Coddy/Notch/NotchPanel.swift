@@ -138,12 +138,15 @@ final class NotchPanel: NSPanel {
             // Глаза смотрят в сторону курсора.
             model.follow((point.x - notch.midX) / (NotchLayout.openSize.width * 0.3))
         }
-        // Крестик на значке кармана под курсором (координаты окна, начало — сверху слева, как у SwiftUI).
+        // Крестик на значке кармана и толстая полоска музыки под курсором (координаты окна, начало — сверху слева, как у SwiftUI).
         if model.mode == .open, inside, let content = contentView {
             let p = convertPoint(fromScreen: point)
-            model.pocket.pointerMoved(to: CGPoint(x: p.x, y: content.bounds.height - p.y))
+            let local = CGPoint(x: p.x, y: content.bounds.height - p.y)
+            model.pocket.pointerMoved(to: local)
+            model.music.pointerMoved(to: local)
         } else {
             model.pocket.pointerMoved(to: nil)
+            model.music.pointerMoved(to: nil)
         }
         // Частая проверка — только пока курсор над чёлкой (над нашим окном macOS не шлёт событий).
         // Ушёл — дальше узнаём из обычных событий мыши.

@@ -9,7 +9,7 @@
 // Модуль слушает события MediaRemote (без опроса) и при каждом изменении пишет в stdout строку JSON:
 //     {"pid":123,"playing":true,"title":"…","artist":"…","album":"…","duration":164.4,
 //      "elapsed":12.3,"rate":1,"timestamp":1765112305.1,"artwork":"/…/artwork-<id>.jpg"}
-// Команды читает из stdin по строке: play, pause, toggle, next, previous.
+// Команды читает из stdin по строке: play, pause, toggle, next, previous, refresh, seek <секунды>.
 // stdin закрылся (Coddy завершился) — модуль завершается.
 #import <Foundation/Foundation.h>
 #include <dlfcn.h>
@@ -20,11 +20,13 @@ typedef void (*MRGetInfo)(dispatch_queue_t, void (^)(NSDictionary *));
 typedef void (*MRGetPlaying)(dispatch_queue_t, void (^)(BOOL));
 typedef void (*MRGetPID)(dispatch_queue_t, void (^)(int));
 typedef Boolean (*MRSend)(int, NSDictionary *);
+typedef void (*MRSetElapsed)(double);
 
 static MRGetInfo getInfo;
 static MRGetPlaying getPlaying;
 static MRGetPID getPID;
 static MRSend sendCommand;
+static MRSetElapsed setElapsed;  // перемотка; нет в системе — команда seek просто не работает
 static NSString *artworkDir;
 static NSString *lastLine;
 static NSString *lastArtworkId;
@@ -127,6 +129,10 @@ static void handleCommand(NSString *cmd) {
     NSNumber *code = map[cmd];
     if (code) sendCommand(code.intValue, nil);
     else if ([cmd isEqualToString:@"refresh"]) { lastLine = nil; scheduleEmit(); }
+    else if ([cmd hasPrefix:@"seek "] && setElapsed) {
+        double seconds = [cmd substringFromIndex:5].doubleValue;
+        if (seconds >= 0 && isfinite(seconds)) setElapsed(seconds);
+    }
 }
 
 static void setup(void) {
@@ -137,6 +143,7 @@ static void setup(void) {
         getPlaying = mr ? (MRGetPlaying)dlsym(mr, "MRMediaRemoteGetNowPlayingApplicationIsPlaying") : NULL;
         getPID = mr ? (MRGetPID)dlsym(mr, "MRMediaRemoteGetNowPlayingApplicationPID") : NULL;
         sendCommand = mr ? (MRSend)dlsym(mr, "MRMediaRemoteSendCommand") : NULL;
+        setElapsed = mr ? (MRSetElapsed)dlsym(mr, "MRMediaRemoteSetElapsedTime") : NULL;
         if (!reg || !getInfo || !getPlaying || !getPID || !sendCommand) {
             printf("{\"error\":\"mediaremote\"}\n");
             fflush(stdout);

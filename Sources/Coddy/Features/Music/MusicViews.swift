@@ -18,7 +18,7 @@ struct MusicPage: View {
                     titles
                     Spacer(minLength: 6)
                     if case .track(let track, let playing) = music.state, track.duration != nil {
-                        MusicProgress(track: track, playing: playing)
+                        MusicProgress(music: music, track: track, playing: playing)
                         Spacer(minLength: 6)
                     }
                     controls
@@ -107,46 +107,93 @@ struct MusicArtwork: View {
 }
 
 /// Полоска прогресса: тикает раз в секунду, только пока играет и страница видна; на паузе — без таймера.
+/// Клик — перемотка сюда; тянешь — полоска и время едут за курсором, перемотка — когда отпустишь.
 struct MusicProgress: View {
+    let music: NowPlayingClient
     let track: MusicTrack
     let playing: Bool
 
     var body: some View {
-        if playing {
+        if playing, music.scrubFraction == nil {
             TimelineView(.periodic(from: .now, by: 1)) { context in
                 bar(position: track.position(at: context.date) ?? 0)
             }
         } else {
-            bar(position: track.position(at: track.snapshot) ?? 0)
+            bar(position: track.position(at: playing ? .now : track.snapshot) ?? 0)
         }
     }
 
     private func bar(position: Double) -> some View {
         let duration = max(track.duration ?? 1, 1)
-        return VStack(spacing: 4) {
+        let fraction = music.scrubFraction ?? min(1, position / duration)
+        let shown = music.scrubFraction.map { $0 * duration } ?? position
+        let active = music.progressHovered || music.scrubFraction != nil
+        // Полоска 4 pt в зоне 12 pt (по ней легче попасть мышью); раскладка — как у прежней полоски.
+        return VStack(spacing: 0) {
             GeometryReader { geo in
                 ZStack(alignment: .leading) {
-                    Capsule().fill(Color.white.opacity(0.15))
-                    Capsule().fill(Color.white.opacity(0.85))
-                        .frame(width: geo.size.width * min(1, position / duration))
+                    Capsule().fill(Color.white.opacity(active ? 0.22 : 0.15))
+                    Capsule().fill(Color.white.opacity(active ? 1 : 0.85))
+                        .frame(width: geo.size.width * fraction)
                 }
+                .frame(height: active ? 7 : 4)
+                .frame(maxHeight: .infinity)
             }
-            .frame(height: 4)
+            .frame(height: 12)
+            .overlay {
+                ProgressMouse(
+                    onScrub: { music.scrub($0) },
+                    onCommit: { music.scrub(nil); music.seek(to: $0 * duration) })
+            }
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { music.progressFrame = $0 }
+            .onDisappear { music.progressFrame = nil; music.scrub(nil); music.pointerMoved(to: nil) }
+            .animation(.spring(response: 0.25, dampingFraction: 0.8), value: active)
             HStack {
-                Text(Self.format(position))
+                Text(Self.format(shown))
                 Spacer()
-                Text("-" + Self.format(max(0, duration - position)))
+                Text("-" + Self.format(max(0, duration - shown)))
             }
             .font(.system(size: 10, weight: .medium))
             .monospacedDigit()
             .foregroundStyle(.white.opacity(0.45))
         }
+        .padding(.top, -4)
     }
 
     static func format(_ seconds: Double) -> String {
         let s = Int(seconds.rounded(.down))
         return String(format: "%d:%02d", s / 60, s % 60)
     }
+}
+
+/// Мышь на полоске (AppKit: жесты SwiftUI в неактивной панели не работают).
+/// Доли трека: 0 — начало, 1 — конец.
+private struct ProgressMouse: NSViewRepresentable {
+    var onScrub: (Double) -> Void
+    var onCommit: (Double) -> Void
+
+    func makeNSView(context: Context) -> ProgressMouseView { ProgressMouseView() }
+
+    func updateNSView(_ view: ProgressMouseView, context: Context) {
+        view.onScrub = onScrub
+        view.onCommit = onCommit
+    }
+}
+
+private final class ProgressMouseView: NSView {
+    var onScrub: (Double) -> Void = { _ in }
+    var onCommit: (Double) -> Void = { _ in }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    private func fraction(_ event: NSEvent) -> Double {
+        guard bounds.width > 0 else { return 0 }
+        return Double(min(max(convert(event.locationInWindow, from: nil).x / bounds.width, 0), 1))
+    }
+
+    override func mouseDown(with event: NSEvent) { onScrub(fraction(event)) }
+    override func mouseDragged(with event: NSEvent) { onScrub(fraction(event)) }
+    override func mouseUp(with event: NSEvent) { onCommit(fraction(event)) }
 }
 
 struct MusicButton: View {

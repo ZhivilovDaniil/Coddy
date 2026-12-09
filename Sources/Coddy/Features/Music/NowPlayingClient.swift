@@ -100,6 +100,67 @@ final class NowPlayingClient {
     }
     func previous() { send("previous") }
 
+    /// Перемотка на позицию (секунды). Полоска сдвигается сразу: плеер сообщает новую позицию
+    /// с задержкой (на паузе — до ~2,5 с), а старые снимки до этого её не откатывают.
+    func seek(to seconds: Double) {
+        guard case .track(let track, _) = state else { return }
+        let target = max(0, min(seconds, (track.duration ?? seconds) - 0.5))
+        send(String(format: "seek %.2f", target))
+        pendingSeek = (target, Date())
+        lastSnapshot["elapsed"] = target
+        lastSnapshot["timestamp"] = Date().timeIntervalSince1970
+        recompute()
+        seekRefresh?.cancel()
+        seekRefresh = Task { [weak self] in
+            for delay in [1.0, 2.0] {
+                try? await Task.sleep(for: .seconds(delay))
+                guard let self, !Task.isCancelled else { return }
+                self.refresh()
+            }
+        }
+    }
+
+    @ObservationIgnored private var pendingSeek: (target: Double, at: Date)?
+    @ObservationIgnored private var seekRefresh: Task<Void, Never>?
+
+    /// Снимок пришёл сразу после перемотки, а позиция в нём ещё старая — подставляем ту, куда перемотали.
+    private func applyPendingSeek() {
+        guard let seek = pendingSeek else { return }
+        let now = Date()
+        guard now.timeIntervalSince(seek.at) < 3.5 else { pendingSeek = nil; return }
+        let playing = lastSnapshot["playing"] as? Bool ?? false
+        let expected = seek.target + (playing ? now.timeIntervalSince(seek.at) : 0)
+        let reported: Double? = (lastSnapshot["elapsed"] as? Double).map { elapsed in
+            let stamp = (lastSnapshot["timestamp"] as? Double) ?? now.timeIntervalSince1970
+            return elapsed + (playing ? max(0, now.timeIntervalSince1970 - stamp) : 0)
+        }
+        if let reported, abs(reported - expected) < 1.5 {
+            pendingSeek = nil  // плеер уже сообщил новую позицию
+        } else {
+            lastSnapshot["elapsed"] = seek.target
+            lastSnapshot["timestamp"] = seek.at.timeIntervalSince1970
+        }
+    }
+
+    // MARK: Полоска прогресса под курсором
+
+    /// Полоска в координатах окна (начало сверху слева); нет на экране — nil.
+    @ObservationIgnored var progressFrame: CGRect?
+    /// Курсор над полоской — она толще.
+    private(set) var progressHovered = false
+    /// Тянут ползунок: доля трека под пальцем (перемотка — когда отпустят).
+    private(set) var scrubFraction: Double?
+
+    /// Курсор сдвинулся (точка в окне; nil — ушёл из панели). Своё слежение, как у кармана.
+    func pointerMoved(to point: CGPoint?) {
+        let inside = point.map { p in progressFrame.map { $0.insetBy(dx: -2, dy: -8).contains(p) } ?? false } ?? false
+        if progressHovered != inside { progressHovered = inside }
+    }
+
+    func scrub(_ fraction: Double?) {
+        if scrubFraction != fraction { scrubFraction = fraction }
+    }
+
     /// Яндекс Музыка не запущена: запускаем без вывода окна вперёд и, как только она готова, — «Играть»
     /// (на старте у неё «Моя волна»).
     func playMyWave() {
@@ -208,6 +269,7 @@ final class NowPlayingClient {
             } else {
                 lastSnapshot = json
             }
+            applyPendingSeek()
             restarts = 0
             recompute()
         }
