@@ -101,7 +101,7 @@ Coddy — «умная чёлка» для MacBook: чёрный остров в
 
 ## Git
 
-- Работаем в `main`, remote `origin` → `https://github.com/ZhivilovDaniil/Coddy.git`.
+- Работаем в `main`, remote `origin` → `https://github.com/Dan52-dev/Coddy.git`.
 - **Коммит и push — только после моего «ок».**
 - Коммиты маленькие и законченные. Сообщение: что изменилось для пользователя, затем чем проверено. По спеке — строка `spec: docs/specs/<имя>.md`.
 - Без подписи агента в коммитах (без Co-Authored-By).

@@ -25,7 +25,7 @@
 ## Build and run
 
 ```sh
-git clone https://github.com/ZhivilovDaniil/Coddy.git
+git clone https://github.com/Dan52-dev/Coddy.git
 cd Coddy
 ./scripts/run.sh        # build build/Coddy.app and launch it
 ```
